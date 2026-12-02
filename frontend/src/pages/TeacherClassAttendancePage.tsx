@@ -4,7 +4,6 @@ import { io, Socket } from 'socket.io-client';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
-  Check,
   ClipboardCheck,
   Copy,
   Download,
@@ -195,7 +194,7 @@ export function TeacherClassAttendancePage() {
 
     void refreshCodes();
     const updateId = window.setInterval(updateQrUrl, 200);
-    const refreshId = window.setInterval(() => void refreshCodes(), 45_000);
+    const refreshId = window.setInterval(() => void refreshCodes(), 1_000);
     return () => {
       active = false;
       window.clearInterval(updateId);
@@ -413,7 +412,7 @@ export function TeacherClassAttendancePage() {
     }
     try {
       await navigator.clipboard.writeText(qrUrl);
-      setNotice('Current QR link copied. Its code is valid for up to 2 seconds.');
+      setNotice('Current QR link copied. Its code is valid for up to 5 seconds.');
     } catch {
       setError('Unable to copy the current QR link. Copy it directly from the field.');
     }
@@ -539,7 +538,7 @@ export function TeacherClassAttendancePage() {
                   </Button>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  The link and QR contain the same rotating code. Each code can be opened for up to 2 seconds, and students have five minutes to finish check-in after opening. All codes stop when this session ends.
+                  The link and QR contain the same rotating code. Each code can be opened for up to 5 seconds, and students have five minutes to finish check-in after opening. All codes stop when this session ends.
                 </p>
               </div>
               <div className="flex flex-col items-center gap-2 rounded-lg bg-white p-3 text-slate-950">

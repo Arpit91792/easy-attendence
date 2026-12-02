@@ -4,7 +4,6 @@ import {
   Plus,
   School,
   Trash2,
-  UserPlus,
   Users,
   X,
 } from 'lucide-react';

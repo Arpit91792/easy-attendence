@@ -118,7 +118,12 @@ export function DatabaseClassesPage() {
         ...current,
         [classId]: [
           ...(current[classId] || []),
-          { id: response.data.studentId, name: studentName, enrollmentNo },
+          {
+            id: response.data.studentId,
+            name: studentName,
+            enrollmentNo,
+            rollNumber: enrollmentNo,
+          },
         ],
       }));
       setAddingStudentClassId(null);
