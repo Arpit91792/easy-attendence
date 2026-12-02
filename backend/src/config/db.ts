@@ -1,0 +1,118 @@
+import mongoose from 'mongoose';
+import { AcademicClass } from '../models/AcademicClass';
+import { AttendanceRecord } from '../models/AttendanceRecord';
+import { AttendanceSession } from '../models/AttendanceSession';
+import { AuditLog } from '../models/AuditLog';
+import { Enrollment } from '../models/Enrollment';
+import { Student } from '../models/Student';
+import { StudentDevice } from '../models/StudentDevice';
+import { Subject } from '../models/Subject';
+import { env } from './env';
+
+async function migrateActiveRecordIndexes() {
+  const db = mongoose.connection.db;
+  if (!db) throw new Error('MongoDB connection is not available for index migration.');
+
+  const indexMigrations = [
+    {
+      collectionName: AcademicClass.collection.collectionName,
+      indexName: 'branch_1_semester_1_section_1_academicYear_1',
+      activeOnly: true,
+    },
+    {
+      collectionName: Student.collection.collectionName,
+      indexName: 'enrollmentNo_1',
+      activeOnly: true,
+    },
+    {
+      collectionName: Student.collection.collectionName,
+      indexName: 'rollNumber_1_branch_1_semester_1_section_1_academicYear_1',
+      activeOnly: false,
+    },
+  ];
+
+  for (const migration of indexMigrations) {
+    const collectionExists = await db
+      .listCollections({ name: migration.collectionName }, { nameOnly: true })
+      .hasNext();
+    if (!collectionExists) continue;
+
+    const collection = db.collection(migration.collectionName);
+    const indexes = await collection.indexes();
+    const index = indexes.find((item) => item.name === migration.indexName);
+    if (!index) continue;
+
+    const partialFilter = index.partialFilterExpression;
+    const isActiveOnly =
+      typeof partialFilter === 'object' &&
+      partialFilter !== null &&
+      Object.keys(partialFilter).length === 1 &&
+      partialFilter.isActive === true;
+    const indexIsCurrent = migration.activeOnly
+      ? index.unique === true && isActiveOnly
+      : false;
+    if (indexIsCurrent) continue;
+
+    try {
+      await collection.dropIndex(migration.indexName);
+    } catch (error) {
+      if (
+        typeof error !== 'object' ||
+        error === null ||
+        !('code' in error) ||
+        error.code !== 27
+      ) {
+        throw error;
+      }
+    }
+  }
+
+  const enrollmentCollectionExists = await db
+    .listCollections({ name: Enrollment.collection.collectionName }, { nameOnly: true })
+    .hasNext();
+  if (enrollmentCollectionExists) {
+    const removedStudentIds = await Enrollment.distinct('studentId', { isActive: false });
+    if (removedStudentIds.length > 0) {
+      const activeStudentIds = await Enrollment.distinct('studentId', { isActive: true });
+      await Student.updateMany(
+        { _id: { $in: removedStudentIds, $nin: activeStudentIds }, isActive: true },
+        { $set: { isActive: false } }
+      );
+    }
+  }
+}
+
+export async function connectDatabase(): Promise<boolean> {
+  if (!env.MONGODB_URI) {
+    if (env.LOCAL_AUTH_ENABLED && env.NODE_ENV === 'development') {
+      console.warn(
+        '[DB] MONGODB_URI is not configured; starting in local development authentication mode.'
+      );
+      return false;
+    }
+    throw new Error('MONGODB_URI is required. Configure a MongoDB Atlas connection before starting SmartAttend.');
+  }
+  if (!env.MONGODB_URI.startsWith('mongodb+srv://')) {
+    throw new Error('SmartAttend requires a MongoDB Atlas SRV connection string (mongodb+srv://).');
+  }
+
+  try {
+    await mongoose.connect(env.MONGODB_URI, { autoIndex: false });
+    await migrateActiveRecordIndexes();
+    await Promise.all([
+      AcademicClass.createIndexes(),
+      AttendanceRecord.createIndexes(),
+      AttendanceSession.createIndexes(),
+      AuditLog.createIndexes(),
+      Enrollment.createIndexes(),
+      Student.createIndexes(),
+      StudentDevice.createIndexes(),
+      Subject.createIndexes(),
+    ]);
+    console.log('[DB] Connected to MongoDB');
+    return true;
+  } catch (error) {
+    console.error('[DB] MongoDB connection failed:', error);
+    throw error;
+  }
+}

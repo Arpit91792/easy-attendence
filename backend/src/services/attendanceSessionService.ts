@@ -1,0 +1,1178 @@
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
+import mongoose, { Types } from 'mongoose';
+import { env } from '../config/env';
+import { AcademicClass } from '../models/AcademicClass';
+import { AttendanceRecord } from '../models/AttendanceRecord';
+import { AttendanceSession } from '../models/AttendanceSession';
+import { AuditLog } from '../models/AuditLog';
+import { Enrollment } from '../models/Enrollment';
+import { Student } from '../models/Student';
+import { Subject } from '../models/Subject';
+import { User } from '../models/User';
+
+const QR_CODE_BATCH_SECONDS = 60;
+const QR_CODE_MAX_AGE_MS = 2_000;
+const QR_CHECKIN_PROOF_TTL_MS = 5 * 60_000;
+
+export class AttendanceWorkflowError extends Error {
+  constructor(
+    message: string,
+    readonly statusCode: number,
+    readonly code: string
+  ) {
+    super(message);
+    this.name = 'AttendanceWorkflowError';
+  }
+}
+
+function hashToken(token: string) {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+function tokenMatches(token: string, hash: string) {
+  const expected = Buffer.from(hash, 'hex');
+  const actual = Buffer.from(hashToken(token), 'hex');
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
+function signValue(value: string) {
+  return createHmac('sha256', env.JWT_SECRET).update(value).digest('base64url');
+}
+
+function createQrCode(sessionId: string, publicTokenHash: string, timestamp: number) {
+  const signature = signValue(`attendance-qr:v1:${sessionId}:${publicTokenHash}:${timestamp}`);
+  return `${timestamp}.${signature}`;
+}
+
+function validateQrCode(sessionId: string, publicTokenHash: string, qrCode: string) {
+  const [timestampText, signature, extra] = qrCode.split('.');
+  const timestamp = Number(timestampText);
+  const nowMs = Date.now();
+  if (
+    extra !== undefined ||
+    !Number.isSafeInteger(timestamp) ||
+    !/^[A-Za-z0-9_-]{43}$/.test(signature || '') ||
+    timestamp > nowMs + 1_000 ||
+    nowMs - timestamp > QR_CODE_MAX_AGE_MS
+  ) {
+    throw new AttendanceWorkflowError(
+      'This QR code has expired. Scan the current code on the teacher screen.',
+      410,
+      'QR_CODE_EXPIRED'
+    );
+  }
+  const expected = Buffer.from(
+    signValue(`attendance-qr:v1:${sessionId}:${publicTokenHash}:${timestamp}`),
+    'base64url'
+  );
+  const actual = Buffer.from(signature, 'base64url');
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+    throw new AttendanceWorkflowError('This attendance QR code is invalid.', 403, 'QR_CODE_INVALID');
+  }
+}
+
+function createQrCheckinProof(sessionId: string) {
+  const expiresAt = Date.now() + QR_CHECKIN_PROOF_TTL_MS;
+  const signature = signValue(`attendance-proof:v1:${sessionId}:${expiresAt}`);
+  return `${expiresAt}.${signature}`;
+}
+
+function validateQrCheckinProof(sessionId: string, proof: string) {
+  const [expiresAtText, signature, extra] = proof.split('.');
+  const expiresAt = Number(expiresAtText);
+  const expected = Buffer.from(
+    signValue(`attendance-proof:v1:${sessionId}:${expiresAt}`),
+    'base64url'
+  );
+  const actual = Buffer.from(signature || '', 'base64url');
+  if (
+    extra !== undefined ||
+    !Number.isSafeInteger(expiresAt) ||
+    expiresAt <= Date.now() ||
+    actual.length !== expected.length ||
+    !timingSafeEqual(actual, expected)
+  ) {
+    throw new AttendanceWorkflowError(
+      'The QR check-in expired. Scan the current code on the teacher screen again.',
+      410,
+      'QR_CHECKIN_EXPIRED'
+    );
+  }
+}
+
+function activeSessionError() {
+  return new AttendanceWorkflowError(
+    'This attendance session is no longer active.',
+    410,
+    'SESSION_CLOSED'
+  );
+}
+
+function populatedField(value: unknown, key: string) {
+  if (typeof value !== 'object' || value === null || !(key in value)) return undefined;
+  return (value as Record<string, unknown>)[key];
+}
+
+async function getActiveSession(sessionId: string, publicToken?: string) {
+  const session = await AttendanceSession.findOne({ sessionId })
+    .select('+publicTokenHash +blePayload')
+    .exec();
+  if (!session) {
+    throw new AttendanceWorkflowError('Attendance session not found.', 404, 'NOT_FOUND');
+  }
+  if (publicToken && !tokenMatches(publicToken, session.publicTokenHash)) {
+    throw new AttendanceWorkflowError('Attendance link is invalid.', 403, 'INVALID_LINK');
+  }
+  if (
+    session.status !== 'ACTIVE' ||
+    session.expiresAt.getTime() <= Date.now()
+  ) {
+    throw activeSessionError();
+  }
+  return session;
+}
+
+async function findEnrolledStudent(classId: Types.ObjectId, enrollmentNo: string) {
+  const student = await Student.findOne({
+    enrollmentNo: enrollmentNo.trim().toUpperCase(),
+    isActive: true,
+  }).lean();
+  if (!student) {
+    throw new AttendanceWorkflowError(
+      'Invalid enrollment number. Please enter your registered enrollment number.',
+      404,
+      'INVALID_ENROLLMENT'
+    );
+  }
+  const enrollment = await Enrollment.findOne({
+    classId,
+    studentId: student._id,
+    isActive: true,
+  }).lean();
+  if (!enrollment) {
+    throw new AttendanceWorkflowError(
+      'This student is not registered in the selected class.',
+      403,
+      'WRONG_CLASS'
+    );
+  }
+  return student;
+}
+
+export async function createAttendanceSession(input: {
+  classId: string;
+  subjectId?: string;
+  lectureNumber: number;
+  durationMinutes: number;
+}, teacherId: string) {
+  if (!Types.ObjectId.isValid(input.classId)) {
+    throw new AttendanceWorkflowError('Select a valid class.', 400, 'INVALID_INPUT');
+  }
+  const teacherObjectId = new Types.ObjectId(teacherId);
+  const classRecord = await AcademicClass.findOne({
+    _id: input.classId,
+    isActive: true,
+  });
+  if (!classRecord) {
+    throw new AttendanceWorkflowError(
+      'Class not found.',
+      404,
+      'CLASS_NOT_FOUND'
+    );
+  }
+
+  let subjectId = input.subjectId;
+  if (!subjectId && classRecord.subjectIds.length === 1) {
+    subjectId = String(classRecord.subjectIds[0]);
+  }
+  if (!subjectId && classRecord.subjectIds.length > 1) {
+    throw new AttendanceWorkflowError('Select a subject for this class.', 400, 'SUBJECT_REQUIRED');
+  }
+  if (!subjectId) {
+    const defaultSubject = await Subject.findOneAndUpdate(
+      {
+        code: 'GENERAL',
+        branch: classRecord.branch,
+        semester: classRecord.semester,
+        academicYear: classRecord.academicYear,
+      },
+      {
+        $set: { isActive: true },
+        $setOnInsert: {
+          name: 'General Attendance',
+          type: 'THEORY',
+          weeklyLectures: 1,
+          createdBy: teacherObjectId,
+        },
+      },
+      { new: true, upsert: true }
+    );
+    classRecord.subjectIds.push(defaultSubject._id);
+    await classRecord.save();
+    subjectId = String(defaultSubject._id);
+  }
+  if (typeof subjectId !== 'string' || !Types.ObjectId.isValid(subjectId)) {
+    throw new AttendanceWorkflowError('Select a valid subject.', 400, 'INVALID_INPUT');
+  }
+  if (!classRecord.subjectIds.some((id) => id.equals(subjectId))) {
+    throw new AttendanceWorkflowError(
+      'This subject is not assigned to the selected class.',
+      403,
+      'SUBJECT_NOT_ASSIGNED'
+    );
+  }
+  const subject = await Subject.findOne({
+    _id: subjectId,
+    isActive: true,
+    branch: classRecord.branch,
+    semester: classRecord.semester,
+    academicYear: classRecord.academicYear,
+  }).lean();
+  if (!subject) {
+    throw new AttendanceWorkflowError('Subject is unavailable for this class.', 404, 'SUBJECT_NOT_FOUND');
+  }
+  const enrollments = await Enrollment.find({
+    classId: classRecord._id,
+    isActive: true,
+  }).select('studentId').lean();
+  const enrolledStudentIds = enrollments.map((enrollment) => enrollment.studentId);
+  if (enrolledStudentIds.length === 0) {
+    throw new AttendanceWorkflowError('Add students to this class before starting attendance.', 409, 'EMPTY_CLASS');
+  }
+
+  const now = new Date();
+  const expiredSessions = await AttendanceSession.find(
+    {
+      teacherId: teacherObjectId,
+      classId: classRecord._id,
+      status: 'ACTIVE',
+      expiresAt: { $lte: now },
+    }
+  ).select('sessionId');
+  for (const expiredSession of expiredSessions) {
+    await closeSession(expiredSession.sessionId, teacherId, true);
+  }
+  const alreadyActive = await AttendanceSession.exists({
+    teacherId: teacherObjectId,
+    classId: classRecord._id,
+    status: 'ACTIVE',
+    expiresAt: { $gt: now },
+  });
+  if (alreadyActive) {
+    throw new AttendanceWorkflowError(
+      'End the active attendance session for this class before starting another.',
+      409,
+      'SESSION_ALREADY_ACTIVE'
+    );
+  }
+
+  const sessionId = randomUUID();
+  const publicToken = randomBytes(32).toString('base64url');
+  const blePayload = randomBytes(10).toString('base64url');
+  const expiresAt = new Date(now.getTime() + input.durationMinutes * 60_000);
+  const session = await AttendanceSession.create({
+    sessionId,
+    publicToken,
+    publicTokenHash: hashToken(publicToken),
+    blePayload,
+    classId: classRecord._id,
+    subjectId: subject._id,
+    teacherId: teacherObjectId,
+    enrolledStudentIds,
+    academicYear: classRecord.academicYear,
+    lectureNumber: input.lectureNumber,
+    startedAt: now,
+    expiresAt,
+    status: 'ACTIVE',
+    broadcasterStatus: 'PENDING',
+  });
+  const appOrigin = env.CLIENT_ORIGIN.split(',')[0].trim().replace(/\/+$/, '');
+  const attendanceUrl = `${appOrigin}/attendance/${sessionId}?token=${encodeURIComponent(publicToken)}`;
+  return {
+    sessionId: session.sessionId,
+    classId: String(classRecord._id),
+    subjectId: String(subject._id),
+    subjectName: subject.name,
+    lectureNumber: session.lectureNumber,
+    startedAt: session.startedAt,
+    expiresAt: session.expiresAt,
+    status: session.status,
+    broadcasterStatus: session.broadcasterStatus,
+    attendanceUrl,
+  };
+}
+
+export async function getActiveSessionsForTeacher(teacherId: string) {
+  const now = new Date();
+  const sessions = await AttendanceSession.find({
+    teacherId: new Types.ObjectId(teacherId),
+    status: 'ACTIVE',
+    expiresAt: { $gt: now },
+  })
+    .populate('classId', 'collegeName branch semester section academicYear')
+    .populate('subjectId', 'name code')
+    .select('+publicToken')
+    .sort({ startedAt: -1 })
+    .lean();
+  return sessions.map((session) => ({
+    id: session.sessionId,
+    classId: session.classId && typeof session.classId === 'object' && '_id' in session.classId
+      ? String(session.classId._id)
+      : '',
+    className:
+      session.classId && typeof session.classId === 'object' && 'branch' in session.classId
+        ? `${session.classId.branch} · Semester ${session.classId.semester} · Section ${session.classId.section}`
+        : 'Class',
+    subjectName:
+      session.subjectId && typeof session.subjectId === 'object' && 'name' in session.subjectId
+        ? session.subjectId.name
+        : 'Subject',
+    startedAt: session.startedAt,
+    expiresAt: session.expiresAt,
+    lectureNumber: session.lectureNumber,
+    broadcasterStatus: session.broadcasterStatus,
+    attendanceUrl: `${env.CLIENT_ORIGIN.split(',')[0].trim().replace(/\/+$/, '')}/attendance/${session.sessionId}?token=${encodeURIComponent(session.publicToken)}`,
+  }));
+}
+
+export async function getAttendanceQrCodes(sessionId: string, teacherId: string) {
+  const session = await AttendanceSession.findOne({
+    sessionId,
+    teacherId: new Types.ObjectId(teacherId),
+  }).select('+publicToken +publicTokenHash').lean();
+  if (!session) {
+    throw new AttendanceWorkflowError('Attendance session not found.', 404, 'NOT_FOUND');
+  }
+  if (session.status !== 'ACTIVE' || session.expiresAt.getTime() <= Date.now()) {
+    throw activeSessionError();
+  }
+  const serverTime = new Date();
+  const firstTimestamp = Math.floor(serverTime.getTime() / 1000) * 1000;
+  return {
+    serverTime: serverTime.toISOString(),
+    attendanceUrl: `${env.CLIENT_ORIGIN.split(',')[0].trim().replace(/\/+$/, '')}/attendance/${sessionId}?token=${encodeURIComponent(session.publicToken)}`,
+    codes: Array.from({ length: QR_CODE_BATCH_SECONDS }, (_value, index) => {
+      const timestamp = firstTimestamp + index * 1000;
+      return {
+        timestamp,
+        code: createQrCode(sessionId, session.publicTokenHash, timestamp),
+      };
+    }),
+  };
+}
+
+export async function getBroadcasterConfig(sessionId: string, teacherId: string) {
+  const session = await AttendanceSession.findOne({
+    sessionId,
+    teacherId: new Types.ObjectId(teacherId),
+  }).select('+blePayload');
+  if (!session) {
+    throw new AttendanceWorkflowError('Attendance session not found.', 404, 'NOT_FOUND');
+  }
+  if (session.status !== 'ACTIVE' || session.expiresAt.getTime() <= Date.now()) {
+    throw activeSessionError();
+  }
+  return {
+    serviceUuid: env.BLE_SERVICE_UUID,
+    blePayloadBase64: Buffer.from(session.blePayload, 'base64url').toString('base64'),
+    expiresAt: session.expiresAt,
+  };
+}
+
+export async function setBroadcasterStatus(
+  sessionId: string,
+  teacherId: string,
+  status: 'BROADCASTING' | 'STOPPED' | 'UNAVAILABLE'
+) {
+  const query: Record<string, unknown> = {
+    sessionId,
+    teacherId: new Types.ObjectId(teacherId),
+  };
+  if (status !== 'STOPPED') {
+    query.status = 'ACTIVE';
+    query.expiresAt = { $gt: new Date() };
+  }
+  const session = await AttendanceSession.findOne(query);
+  if (!session) throw activeSessionError();
+  session.broadcasterStatus = status;
+  await session.save();
+  return { sessionId, broadcasterStatus: status };
+}
+
+export async function getPublicSession(sessionId: string, publicToken: string, qrCode: string) {
+  const session = await getActiveSession(sessionId, publicToken);
+  validateQrCode(sessionId, session.publicTokenHash, qrCode);
+  const [classRecord, subject, teacher] = await Promise.all([
+    AcademicClass.findById(session.classId).select('collegeName branch semester section').lean(),
+    Subject.findById(session.subjectId).select('name code').lean(),
+    User.findById(session.teacherId).select('name').lean(),
+  ]);
+  if (!classRecord || !subject || !teacher) {
+    throw new AttendanceWorkflowError('Session details are unavailable.', 404, 'SESSION_DETAILS_NOT_FOUND');
+  }
+  return {
+    checkinProof: createQrCheckinProof(sessionId),
+    sessionId,
+    collegeName: classRecord.collegeName,
+    branch: classRecord.branch,
+    semester: classRecord.semester,
+    section: classRecord.section,
+    subjectName: subject.name,
+    teacherName: teacher.name,
+    startedAt: session.startedAt,
+    expiresAt: session.expiresAt,
+    broadcasterStatus: session.broadcasterStatus,
+  };
+}
+
+export async function verifyStudentForSession(
+  sessionId: string,
+  publicToken: string,
+  checkinProof: string,
+  enrollmentNo: string
+) {
+  const session = await getActiveSession(sessionId, publicToken);
+  validateQrCheckinProof(sessionId, checkinProof);
+  const student = await findEnrolledStudent(session.classId, enrollmentNo);
+  const existing = await AttendanceRecord.exists({
+    sessionId,
+    studentId: student._id,
+  });
+  if (existing) {
+    throw new AttendanceWorkflowError('Attendance has already been submitted for this session.', 409, 'ALREADY_MARKED');
+  }
+  return {
+    studentId: String(student._id),
+    name: student.name,
+    enrollmentNo: student.enrollmentNo,
+    rollNumber: student.rollNumber,
+    sessionId,
+  };
+}
+
+export async function markPresentWithBluetooth(input: {
+  sessionId: string;
+  publicToken: string;
+  enrollmentNo: string;
+  deviceId: string;
+  blePayloadBase64: string;
+  rssi: number;
+}) {
+  const session = await getActiveSession(input.sessionId, input.publicToken);
+  if (session.broadcasterStatus !== 'BROADCASTING') {
+    throw new AttendanceWorkflowError(
+      'The teacher Bluetooth broadcaster is not active.',
+      409,
+      'BROADCASTER_NOT_ACTIVE'
+    );
+  }
+  let actualPayload: Buffer;
+  let expectedPayload: Buffer;
+  try {
+    actualPayload = Buffer.from(input.blePayloadBase64, 'base64url');
+    expectedPayload = Buffer.from(session.blePayload, 'base64url');
+  } catch {
+    throw new AttendanceWorkflowError('Bluetooth verification failed.', 403, 'BLE_INVALID');
+  }
+  if (
+    actualPayload.length !== expectedPayload.length ||
+    !timingSafeEqual(actualPayload, expectedPayload)
+  ) {
+    throw new AttendanceWorkflowError('Teacher Bluetooth signal not found.', 403, 'BLE_INVALID');
+  }
+  if (input.rssi < env.DEFAULT_RSSI_THRESHOLD) {
+    throw new AttendanceWorkflowError(
+      'Teacher Bluetooth signal is outside the configured range.',
+      403,
+      'BLE_OUT_OF_RANGE'
+    );
+  }
+  const student = await findEnrolledStudent(session.classId, input.enrollmentNo);
+  const dbSession = await mongoose.startSession();
+  let recordId: Types.ObjectId | null = null;
+  try {
+    await dbSession.withTransaction(async () => {
+      const currentSession = await AttendanceSession.findOneAndUpdate(
+        {
+          _id: session._id,
+          status: 'ACTIVE',
+          broadcasterStatus: 'BROADCASTING',
+          expiresAt: { $gt: new Date() },
+        },
+        { $inc: { attendanceRevision: 1, presentCount: 1 } },
+        { new: true, session: dbSession }
+      );
+      if (!currentSession) throw activeSessionError();
+      const [record] = await AttendanceRecord.create(
+        [
+          {
+            sessionId: input.sessionId,
+            studentId: student._id,
+            deviceId: input.deviceId.trim(),
+            rollNumber: student.rollNumber,
+            enrollmentNo: student.enrollmentNo,
+            studentName: student.name,
+            status: 'PRESENT',
+            bluetoothVerified: true,
+            rssi: input.rssi,
+            markedAt: new Date(),
+          }],
+        { session: dbSession }
+      );
+      recordId = record._id;
+    });
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) {
+      throw new AttendanceWorkflowError(
+        'This student or device has already submitted attendance for this session.',
+        409,
+        'DUPLICATE_SUBMISSION'
+      );
+    }
+    throw error;
+  } finally {
+    await dbSession.endSession();
+  }
+  if (!recordId) throw new Error('Attendance record was not created.');
+  return {
+    id: String(recordId),
+    studentId: String(student._id),
+    enrollmentNo: student.enrollmentNo,
+    rollNumber: student.rollNumber,
+    studentName: student.name,
+    status: 'PRESENT' as const,
+    bluetoothVerified: true,
+    rssi: input.rssi,
+    presentCount: await AttendanceRecord.countDocuments({
+      sessionId: input.sessionId,
+      status: 'PRESENT',
+    }),
+    markedAt: new Date(),
+  };
+}
+
+export async function markPresentWithLink(input: {
+  sessionId: string;
+  publicToken: string;
+  checkinProof: string;
+  enrollmentNo: string;
+}) {
+  const session = await getActiveSession(input.sessionId, input.publicToken);
+  validateQrCheckinProof(input.sessionId, input.checkinProof);
+  const student = await findEnrolledStudent(session.classId, input.enrollmentNo);
+  let recordId: Types.ObjectId | null = null;
+  const dbSession = await mongoose.startSession();
+  try {
+    await dbSession.withTransaction(async () => {
+      const currentSession = await AttendanceSession.findOneAndUpdate(
+        {
+          _id: session._id,
+          status: 'ACTIVE',
+          expiresAt: { $gt: new Date() },
+        },
+        { $inc: { attendanceRevision: 1, presentCount: 1 } },
+        { new: true, session: dbSession }
+      );
+      if (!currentSession) throw activeSessionError();
+      const [record] = await AttendanceRecord.create(
+        [
+          {
+            sessionId: input.sessionId,
+            studentId: student._id,
+            rollNumber: student.rollNumber,
+            enrollmentNo: student.enrollmentNo,
+            studentName: student.name,
+            status: 'PRESENT',
+            bluetoothVerified: false,
+            markedAt: new Date(),
+          }],
+        { session: dbSession }
+      );
+      recordId = record._id;
+    });
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) {
+      throw new AttendanceWorkflowError(
+        'Attendance has already been submitted for this session.',
+        409,
+        'DUPLICATE_SUBMISSION'
+      );
+    }
+    throw error;
+  } finally {
+    await dbSession.endSession();
+  }
+  if (!recordId) throw new Error('Attendance record was not created.');
+  return {
+    id: String(recordId),
+    studentId: String(student._id),
+    enrollmentNo: student.enrollmentNo,
+    rollNumber: student.rollNumber,
+    studentName: student.name,
+    status: 'PRESENT' as const,
+    bluetoothVerified: false,
+    presentCount: await AttendanceRecord.countDocuments({
+      sessionId: input.sessionId,
+      status: 'PRESENT',
+    }),
+    markedAt: new Date(),
+  };
+}
+
+async function closeSession(sessionId: string, teacherId?: string, expired = false) {
+  const dbSession = await mongoose.startSession();
+  let closed = false;
+  try {
+    await dbSession.withTransaction(async () => {
+      const filter: Record<string, unknown> = {
+        sessionId,
+        status: 'ACTIVE',
+      };
+      if (teacherId) filter.teacherId = new Types.ObjectId(teacherId);
+      const session = await AttendanceSession.findOneAndUpdate(
+        filter,
+        {
+          $set: {
+            status: expired ? 'EXPIRED' : 'ENDED',
+            endedAt: new Date(),
+            broadcasterStatus: 'STOPPED',
+          },
+        },
+        { new: true, session: dbSession }
+      );
+      if (!session) return;
+      const rosterSnapshot = session.enrolledStudentIds || [];
+      const rosterIds = rosterSnapshot.length > 0
+        ? rosterSnapshot
+        : (await Enrollment.find({ classId: session.classId, isActive: true })
+            .select('studentId')
+            .session(dbSession))
+            .map((enrollment) => enrollment.studentId);
+      const students = await Student.find({ _id: { $in: rosterIds } }).session(dbSession);
+      const existing = await AttendanceRecord.find({ sessionId }).select('studentId').session(dbSession);
+      const existingIds = new Set(existing.map((record) => String(record.studentId)));
+      const absentRecords = students.flatMap((student) => {
+        if (existingIds.has(String(student._id))) return [];
+        return [{
+          sessionId,
+          studentId: student._id,
+          rollNumber: student.rollNumber,
+          enrollmentNo: student.enrollmentNo,
+          studentName: student.name,
+          status: 'ABSENT' as const,
+          bluetoothVerified: false,
+        }];
+      });
+      if (absentRecords.length > 0) {
+        await AttendanceRecord.insertMany(absentRecords, { session: dbSession, ordered: false });
+      }
+      closed = true;
+    });
+  } finally {
+    await dbSession.endSession();
+  }
+  return closed;
+}
+
+export async function endAttendanceSession(sessionId: string, teacherId: string) {
+  const closed = await closeSession(sessionId, teacherId);
+  if (!closed) {
+    throw new AttendanceWorkflowError('Active attendance session not found.', 404, 'NOT_FOUND');
+  }
+  return getAttendanceSessionReport(sessionId);
+}
+
+export async function expireAttendanceSessions() {
+  const expiredSessions = await AttendanceSession.find({
+    status: 'ACTIVE',
+    expiresAt: { $lte: new Date() },
+  }).select('sessionId');
+  for (const session of expiredSessions) {
+    await closeSession(session.sessionId, undefined, true);
+  }
+  return expiredSessions.map((session) => session.sessionId);
+}
+
+export async function saveAttendanceSession(sessionId: string, teacherId: string) {
+  const session = await AttendanceSession.findOne({
+    sessionId,
+    teacherId: new Types.ObjectId(teacherId),
+    status: { $in: ['ENDED', 'EXPIRED'] },
+  });
+  if (!session) {
+    throw new AttendanceWorkflowError('End the attendance session before saving it.', 409, 'SESSION_NOT_ENDED');
+  }
+  if (!session.savedAt) {
+    session.savedAt = new Date();
+    await session.save();
+    await AuditLog.create({
+      actorId: new Types.ObjectId(teacherId),
+      action: 'ATTENDANCE_SESSION_SAVED',
+      entityType: 'AttendanceSession',
+      entityId: sessionId,
+      details: { classId: String(session.classId), subjectId: String(session.subjectId) },
+    });
+  }
+  return getAttendanceSessionReport(sessionId);
+}
+
+export async function getAttendanceSessionReport(sessionId: string) {
+  const session = await AttendanceSession.findOne({ sessionId })
+    .populate('classId', 'collegeName branch semester section academicYear')
+    .populate('subjectId', 'name code')
+    .populate('teacherId', 'name')
+    .lean();
+  if (!session) {
+    throw new AttendanceWorkflowError('Attendance session not found.', 404, 'NOT_FOUND');
+  }
+  const records = await AttendanceRecord.find({ sessionId }).sort({ rollNumber: 1 }).lean();
+  const classId =
+    session.classId && typeof session.classId === 'object' && '_id' in session.classId
+      ? session.classId._id
+      : session.classId;
+  const rosterSnapshot = session.enrolledStudentIds || [];
+  const rosterIds = rosterSnapshot.length > 0
+    ? rosterSnapshot
+    : (await Enrollment.find({ classId, isActive: true }).select('studentId').lean())
+        .map((enrollment) => enrollment.studentId);
+  const roster = await Student.find({ _id: { $in: rosterIds } }).lean();
+  const recordByStudent = new Map(
+    records.map((record) => [String(record.studentId), record])
+  );
+  const students = roster.map((student) => {
+    const record = recordByStudent.get(String(student._id));
+    return {
+      id: String(student._id),
+      rollNumber: student.rollNumber,
+      enrollmentNo: student.enrollmentNo,
+      name: student.name,
+      status: record?.status || (session.status === 'ACTIVE' ? 'PENDING' : 'ABSENT'),
+      bluetoothVerified: record?.bluetoothVerified || false,
+      rssi: record?.rssi,
+      markedAt: record?.markedAt,
+    };
+  });
+  const presentCount = records.filter((record) => record.status === 'PRESENT').length;
+  const absentCount = records.filter((record) => record.status === 'ABSENT').length;
+  const classDetails = session.classId;
+  const subjectDetails = session.subjectId;
+  const teacherDetails = session.teacherId;
+  return {
+    session: {
+      sessionId: session.sessionId,
+      classId: String(classId),
+      subjectId:
+        subjectDetails && typeof subjectDetails === 'object' && '_id' in subjectDetails
+          ? String(subjectDetails._id)
+          : String(subjectDetails),
+      teacherId:
+        teacherDetails && typeof teacherDetails === 'object' && '_id' in teacherDetails
+          ? String(teacherDetails._id)
+          : String(teacherDetails),
+      collegeName: String(populatedField(classDetails, 'collegeName') || ''),
+      branch: String(populatedField(classDetails, 'branch') || ''),
+      semester: String(populatedField(classDetails, 'semester') || ''),
+      section: String(populatedField(classDetails, 'section') || ''),
+      academicYear: session.academicYear,
+      subjectName: String(populatedField(subjectDetails, 'name') || ''),
+      teacherName: String(populatedField(teacherDetails, 'name') || ''),
+      lectureNumber: session.lectureNumber,
+      startedAt: session.startedAt,
+      expiresAt: session.expiresAt,
+      endedAt: session.endedAt,
+      status: session.status,
+      broadcasterStatus: session.broadcasterStatus,
+      savedAt: session.savedAt,
+    },
+    records,
+    students,
+    totals: {
+      totalStudents: students.length,
+      present: presentCount,
+      absent: absentCount,
+      pending: students.filter((student) => student.status === 'PENDING').length,
+      attendancePercentage:
+        students.length === 0 ? 0 : Math.round((presentCount / students.length) * 1000) / 10,
+    },
+  };
+}
+
+async function getAttendanceHistory(query: Record<string, unknown>, limit?: number) {
+  const sessionsQuery = AttendanceSession.find(query)
+    .populate('classId', 'collegeName branch semester section academicYear')
+    .populate('subjectId', 'name code')
+    .populate('teacherId', 'name')
+    .sort({ startedAt: -1 });
+  if (limit) sessionsQuery.limit(limit);
+  const sessions = await sessionsQuery.lean();
+  if (sessions.length === 0) return [];
+  const counts = await AttendanceRecord.aggregate([
+    { $match: { sessionId: { $in: sessions.map((session) => session.sessionId) } } },
+    {
+      $group: {
+        _id: '$sessionId',
+        total: { $sum: 1 },
+        present: { $sum: { $cond: [{ $eq: ['$status', 'PRESENT'] }, 1, 0] } },
+        absent: { $sum: { $cond: [{ $eq: ['$status', 'ABSENT'] }, 1, 0] } },
+      },
+    },
+  ]);
+  const countsBySession = new Map(counts.map((count) => [count._id, count]));
+  return sessions.map((session) => {
+    const classDetails = session.classId;
+    const subjectDetails = session.subjectId;
+    const teacherDetails = session.teacherId;
+    const totals = countsBySession.get(session.sessionId) || { total: 0, present: 0, absent: 0 };
+    return {
+      sessionId: session.sessionId,
+      classId:
+        classDetails && typeof classDetails === 'object' && '_id' in classDetails
+          ? String(classDetails._id)
+          : String(classDetails),
+      collegeName: String(populatedField(classDetails, 'collegeName') || ''),
+      branch: String(populatedField(classDetails, 'branch') || ''),
+      semester: String(populatedField(classDetails, 'semester') || ''),
+      section: String(populatedField(classDetails, 'section') || ''),
+      academicYear: session.academicYear,
+      subjectId:
+        subjectDetails && typeof subjectDetails === 'object' && '_id' in subjectDetails
+          ? String(subjectDetails._id)
+          : String(subjectDetails),
+      subjectName: String(populatedField(subjectDetails, 'name') || ''),
+      teacherName: String(populatedField(teacherDetails, 'name') || ''),
+      lectureNumber: session.lectureNumber,
+      startedAt: session.startedAt,
+      endedAt: session.endedAt,
+      totalStudents: totals.total,
+      present: totals.present,
+      absent: totals.absent,
+      attendancePercentage:
+        totals.total === 0 ? 0 : Math.round((totals.present / totals.total) * 1000) / 10,
+    };
+  });
+}
+
+export async function listTeacherAttendanceHistory(
+  teacherId: string,
+  filters: {
+    classId?: string;
+    subjectId?: string;
+    from?: Date;
+    to?: Date;
+    limit: number;
+  }
+) {
+  const query: Record<string, unknown> = {
+    teacherId: new Types.ObjectId(teacherId),
+    status: { $in: ['ENDED', 'EXPIRED'] },
+  };
+  if (filters.classId) query.classId = new Types.ObjectId(filters.classId);
+  if (filters.subjectId) query.subjectId = new Types.ObjectId(filters.subjectId);
+  if (filters.from || filters.to) {
+    const startedAt: Record<string, Date> = {};
+    if (filters.from) startedAt.$gte = filters.from;
+    if (filters.to) startedAt.$lte = filters.to;
+    query.startedAt = startedAt;
+  }
+  return getAttendanceHistory(query, filters.limit);
+}
+
+export async function listAdminAttendanceHistory(filters: {
+  branch?: string;
+  semester?: string;
+  section?: string;
+}) {
+  const query: Record<string, unknown> = {
+    status: { $in: ['ENDED', 'EXPIRED'] },
+  };
+  const classFilter: Record<string, string> = {};
+  if (filters.branch) classFilter.branch = filters.branch;
+  if (filters.semester) classFilter.semester = filters.semester;
+  if (filters.section) classFilter.section = filters.section;
+  if (Object.keys(classFilter).length > 0) {
+    const classes = await AcademicClass.find(classFilter).select('_id').lean();
+    if (classes.length === 0) return [];
+    query.classId = { $in: classes.map((classRecord) => classRecord._id) };
+  }
+  return getAttendanceHistory(query);
+}
+
+export async function getAdminStudentAttendanceSummary(filters: {
+  branch: string;
+  semester: string;
+  section?: string;
+  enrollmentNo?: string;
+}) {
+  const classFilter: Record<string, string> = {
+    branch: filters.branch,
+    semester: filters.semester,
+  };
+  if (filters.section) classFilter.section = filters.section;
+  const classes = await AcademicClass.find(classFilter)
+    .select('_id')
+    .lean();
+  if (classes.length === 0) return { sessionCount: 0, students: [] };
+
+  const classIds = classes.map((classRecord) => classRecord._id);
+  const [sessions, enrollments] = await Promise.all([
+    AttendanceSession.find({
+      classId: { $in: classIds },
+      status: { $in: ['ENDED', 'EXPIRED'] },
+    })
+      .select('sessionId classId enrolledStudentIds')
+      .lean(),
+    Enrollment.find({ classId: { $in: classIds }, isActive: true })
+      .select('classId studentId')
+      .lean(),
+  ]);
+  const activeStudentsByClass = new Map<string, Types.ObjectId[]>();
+  for (const enrollment of enrollments) {
+    const classId = String(enrollment.classId);
+    const students = activeStudentsByClass.get(classId) || [];
+    students.push(enrollment.studentId);
+    activeStudentsByClass.set(classId, students);
+  }
+
+  const attendanceByStudent = new Map<string, { attended: number; total: number }>();
+  for (const enrollment of enrollments) {
+    const studentId = String(enrollment.studentId);
+    if (!attendanceByStudent.has(studentId)) {
+      attendanceByStudent.set(studentId, { attended: 0, total: 0 });
+    }
+  }
+
+  const rosterBySession = new Map<string, Types.ObjectId[]>();
+  for (const session of sessions) {
+    const roster = session.enrolledStudentIds.length > 0
+      ? session.enrolledStudentIds
+      : activeStudentsByClass.get(String(session.classId)) || [];
+    const uniqueRoster = [...new Map(roster.map((studentId) => [String(studentId), studentId])).values()];
+    rosterBySession.set(session.sessionId, uniqueRoster);
+    for (const studentId of uniqueRoster) {
+      const key = String(studentId);
+      const attendance = attendanceByStudent.get(key) || { attended: 0, total: 0 };
+      attendance.total += 1;
+      attendanceByStudent.set(key, attendance);
+    }
+  }
+
+  const records = sessions.length > 0
+    ? await AttendanceRecord.find({
+        sessionId: { $in: sessions.map((session) => session.sessionId) },
+      })
+        .select('sessionId studentId status enrollmentNo studentName')
+        .lean()
+    : [];
+  const recordByStudent = new Map<string, typeof records[number]>();
+  const recordBySessionStudent = new Map<string, 'PRESENT' | 'ABSENT'>();
+  for (const record of records) {
+    const studentId = String(record.studentId);
+    const key = `${record.sessionId}:${studentId}`;
+    recordBySessionStudent.set(key, record.status);
+    if (!recordByStudent.has(studentId)) recordByStudent.set(studentId, record);
+  }
+  for (const session of sessions) {
+    for (const studentId of rosterBySession.get(session.sessionId) || []) {
+      if (recordBySessionStudent.get(`${session.sessionId}:${String(studentId)}`) !== 'PRESENT') {
+        continue;
+      }
+      const attendance = attendanceByStudent.get(String(studentId));
+      if (attendance) attendance.attended += 1;
+    }
+  }
+
+  const studentIds = [...attendanceByStudent.keys()].map((studentId) => new Types.ObjectId(studentId));
+  const students = await Student.find({ _id: { $in: studentIds } })
+    .select('enrollmentNo name branch semester section academicYear')
+    .lean();
+  const studentById = new Map(students.map((student) => [String(student._id), student]));
+  const search = filters.enrollmentNo?.trim().toLocaleUpperCase();
+  const summaryStudents = [...attendanceByStudent.entries()].map(([studentId, attendance]) => {
+    const student = studentById.get(studentId);
+    const record = recordByStudent.get(studentId);
+    return {
+      id: studentId,
+      enrollmentNo: student?.enrollmentNo || record?.enrollmentNo || '',
+      name: student?.name || record?.studentName || 'Former student',
+      branch: student?.branch || filters.branch,
+      semester: student?.semester || filters.semester,
+      section: student?.section || filters.section || '',
+      academicYear: student?.academicYear || '',
+      attendedSessions: attendance.attended,
+      totalSessions: attendance.total,
+      attendancePercentage: attendance.total === 0
+        ? null
+        : Math.round((attendance.attended / attendance.total) * 1000) / 10,
+    };
+  }).filter((student) =>
+    !search || student.enrollmentNo.toLocaleUpperCase().includes(search)
+  ).sort((left, right) => left.enrollmentNo.localeCompare(right.enrollmentNo));
+
+  return {
+    sessionCount: sessions.length,
+    students: summaryStudents,
+  };
+}
+
+export async function updateTeacherAttendanceRecord(
+  sessionId: string,
+  studentId: string,
+  teacherId: string,
+  status: 'PRESENT' | 'ABSENT'
+) {
+  const dbSession = await mongoose.startSession();
+  try {
+    await dbSession.withTransaction(async () => {
+      const session = await AttendanceSession.findOne({
+        sessionId,
+        teacherId: new Types.ObjectId(teacherId),
+        status: { $in: ['ENDED', 'EXPIRED'] },
+      }).session(dbSession);
+      if (!session) {
+        throw new AttendanceWorkflowError('Completed attendance session not found.', 404, 'NOT_FOUND');
+      }
+
+      const rosterIds = session.enrolledStudentIds.length > 0
+        ? session.enrolledStudentIds
+        : (await Enrollment.find({ classId: session.classId, isActive: true })
+            .select('studentId')
+            .session(dbSession))
+            .map((enrollment) => enrollment.studentId);
+      const studentObjectId = new Types.ObjectId(studentId);
+      if (!rosterIds.some((id) => id.equals(studentObjectId))) {
+        throw new AttendanceWorkflowError('Student is not part of this attendance session.', 404, 'NOT_FOUND');
+      }
+      const student = await Student.findById(studentObjectId).session(dbSession);
+      if (!student) {
+        throw new AttendanceWorkflowError('Student not found.', 404, 'NOT_FOUND');
+      }
+
+      const record = await AttendanceRecord.findOne({ sessionId, studentId: studentObjectId })
+        .session(dbSession);
+      const previousStatus = record?.status;
+      if (record && previousStatus !== status) {
+        record.status = status;
+        record.bluetoothVerified = false;
+        record.rssi = undefined;
+        record.deviceId = undefined;
+        record.markedAt = status === 'PRESENT' ? new Date() : undefined;
+        await record.save({ session: dbSession });
+      } else if (!record) {
+        await AttendanceRecord.create([{
+          sessionId,
+          studentId: studentObjectId,
+          rollNumber: student.rollNumber,
+          enrollmentNo: student.enrollmentNo,
+          studentName: student.name,
+          status,
+          bluetoothVerified: false,
+          markedAt: status === 'PRESENT' ? new Date() : undefined,
+        }], { session: dbSession });
+      }
+
+      if (previousStatus !== status) {
+        const presentCount = await AttendanceRecord.countDocuments({
+          sessionId,
+          status: 'PRESENT',
+        }).session(dbSession);
+        await AttendanceSession.updateOne(
+          { _id: session._id },
+          { $set: { presentCount }, $inc: { attendanceRevision: 1 } },
+          { session: dbSession }
+        );
+        await AuditLog.create([{
+          actorId: new Types.ObjectId(teacherId),
+          action: 'ATTENDANCE_RECORD_MANUALLY_UPDATED',
+          entityType: 'AttendanceRecord',
+          entityId: `${sessionId}:${studentId}`,
+          details: {
+            previousStatus: previousStatus || 'PENDING',
+            status,
+            enrollmentNo: student.enrollmentNo,
+          },
+        }], { session: dbSession });
+      }
+    });
+  } finally {
+    await dbSession.endSession();
+  }
+  return getAttendanceSessionReport(sessionId);
+}
+
+export async function deleteTeacherAttendanceSession(sessionId: string, teacherId: string) {
+  const dbSession = await mongoose.startSession();
+  try {
+    await dbSession.withTransaction(async () => {
+      const session = await AttendanceSession.findOne({
+        sessionId,
+        teacherId: new Types.ObjectId(teacherId),
+        status: { $in: ['ENDED', 'EXPIRED'] },
+      }).session(dbSession);
+      if (!session) {
+        throw new AttendanceWorkflowError('Completed attendance session not found.', 404, 'NOT_FOUND');
+      }
+
+      const deletedRecords = await AttendanceRecord.deleteMany({ sessionId }, { session: dbSession });
+      await AttendanceSession.deleteOne({ _id: session._id }, { session: dbSession });
+      await AuditLog.create([{
+        actorId: new Types.ObjectId(teacherId),
+        action: 'ATTENDANCE_SESSION_DELETED',
+        entityType: 'AttendanceSession',
+        entityId: sessionId,
+        details: {
+          classId: String(session.classId),
+          subjectId: String(session.subjectId),
+          attendanceRecordsDeleted: deletedRecords.deletedCount,
+        },
+      }], { session: dbSession });
+    });
+  } finally {
+    await dbSession.endSession();
+  }
+}
+
+export async function getTeacherAttendanceSession(sessionId: string, teacherId: string) {
+  const session = await AttendanceSession.findOne({ sessionId })
+    .select('+publicToken')
+    .lean();
+  if (!session) {
+    throw new AttendanceWorkflowError('Attendance session not found.', 404, 'NOT_FOUND');
+  }
+  const authorized = session.teacherId.equals(teacherId) || await AcademicClass.exists({
+    _id: session.classId,
+    isActive: true,
+  });
+  if (!authorized) {
+    throw new AttendanceWorkflowError('You are not assigned to this attendance session.', 403, 'FORBIDDEN');
+  }
+  const report = await getAttendanceSessionReport(sessionId);
+  const appOrigin = env.CLIENT_ORIGIN.split(',')[0].trim().replace(/\/+$/, '');
+  const attendanceUrl = `${appOrigin}/attendance/${sessionId}?token=${encodeURIComponent(session.publicToken)}`;
+  return {
+    ...report,
+    attendanceUrl,
+    broadcasterStatus: session.broadcasterStatus,
+    savedAt: session.savedAt,
+  };
+}
+
+export async function authorizeSessionRoom(
+  sessionId: string,
+  publicToken: string | undefined,
+  userId: string | undefined
+) {
+  const session = await AttendanceSession.findOne({ sessionId, status: 'ACTIVE' })
+    .select('+publicTokenHash')
+    .lean();
+  if (!session || session.expiresAt.getTime() <= Date.now()) return false;
+  if (userId) {
+    if (session.teacherId.equals(userId)) return 'teacher' as const;
+    const availableClass = await AcademicClass.exists({
+      _id: session.classId,
+      isActive: true,
+    });
+    if (availableClass) return 'teacher' as const;
+  }
+  if (!publicToken || !tokenMatches(publicToken, session.publicTokenHash)) return false;
+  return 'participant' as const;
+}

@@ -1,0 +1,124 @@
+# SmartAttend – Bluetooth-Based Smart College Attendance Management System
+
+SmartAttend is being developed phase by phase. The repository includes an
+Atlas-backed class and attendance-session workflow, a teacher BLE broadcaster
+scaffold, live session updates, and saved attendance reports. It is not
+production-ready: student device enrollment, an Android student scanning app,
+hardware testing, load testing, and several administrative workflows remain
+unfinished. Browser BLE scanning is limited to supported browsers and devices.
+
+## Project Structure
+
+```text
+smart-attendance/
+  frontend/                   # React + Vite + TypeScript + Tailwind + shadcn-style UI + Framer Motion
+  backend/                    # Node.js + Express + TypeScript + MongoDB + Socket.IO
+  teacher-bluetooth-android/  # Android Kotlin BLE Broadcaster app
+  documentation/              # Architecture, API, and BLE protocol docs
+```
+
+## Quick Start
+
+Requirements: Node.js 20+ and npm. MongoDB Atlas is required for class and
+attendance data.
+
+### 1. Backend
+```bash
+cd backend
+npm install
+```
+
+Create `backend/.env` from `.env.example`. For full functionality, set
+`MONGODB_URI` to an Atlas `mongodb+srv://` connection string, configure strong
+JWT secrets, and set `CLIENT_ORIGIN` to the frontend origin.
+
+For development sign-in without MongoDB, set `LOCAL_AUTH_ENABLED=true` and
+provide a private `LOCAL_ADMIN_PASSWORD`. This starts the backend without Atlas
+for local authentication, but class and attendance APIs remain unavailable
+until MongoDB is configured. Login throttling is bypassed only in this
+development mode; production remains rate-limited. Do not enable local
+authentication in production.
+Start the backend:
+
+```bash
+npm run dev
+```
+
+`CLIENT_ORIGIN` must contain the exact frontend origin (comma-separated for
+multiple trusted origins). Production authentication cookies require HTTPS.
+
+To create the initial Super Admin in Atlas, set `LOCAL_ADMIN_EMAIL`,
+`LOCAL_ADMIN_NAME`, and `LOCAL_ADMIN_PASSWORD` in `backend/.env`, then run:
+
+```bash
+cd backend
+npm run create-admin
+```
+
+The script updates the existing Super Admin if one is present, or creates one
+if not. It refuses to use an email already assigned to another account.
+`ADMIN_EMAIL`, `ADMIN_NAME`, and `ADMIN_PASSWORD` environment variables can
+override the corresponding `.env` values for one-off seeding.
+
+### 2. Frontend
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Create `frontend/.env` from `.env.example` if the API is not at
+`http://localhost:5000/api`.
+
+### 3. Checks
+
+```bash
+cd frontend
+npm run build
+
+cd ..\backend
+npm run build
+```
+
+## Implemented
+
+- React + Vite + TypeScript dashboard shell, responsive navigation, themes, and
+  placeholder module workspaces.
+- Express API with security headers, CORS allow-list, request rate limiting, and
+  health endpoint.
+- Phase 2 authentication foundation: bcrypt password hashes, role-based users,
+  httpOnly access/refresh cookies, rotating persisted refresh sessions,
+  revocation, guarded admin account creation, activation/deactivation, and
+  password changes.
+- Frontend session restoration and protected routes for Super Admin and Teacher.
+- Atlas-backed classes, subjects, student enrollments, reusable attendance
+  sessions, session roster snapshots, and unique per-session attendance records.
+- Teacher class attendance page with live Socket.IO updates, session controls,
+  enrollment-number validation, QR/link sharing, and PDF/Excel report downloads.
+  Classes without a subject automatically receive a hidden General Attendance
+  subject when their first session starts.
+- Student check-in requires scanning a teacher-displayed QR code that changes
+  every second. QR codes expire shortly after rotation; enrollment is checked
+  before attendance is marked. QR check-in does not verify Bluetooth or
+  physical location.
+- Ending a session expires its link, marks remaining enrolled students absent,
+  and updates the teacher view in real time.
+- The rotating QR check-in works without an app. The optional Android teacher
+  BLE broadcaster is only needed for BLE-signal verification.
+
+## Still to implement
+
+- Forgot-password email delivery and account invitations/activation workflow.
+- Automated role/auth integration tests.
+- Bulk student imports and broader administrative management workflows.
+- Authenticated student-device registration/replacement and enforcement of
+  registered device identity. Browser-generated per-session IDs are not a
+  permanent or trusted device identity.
+- BLE payload challenge/response hardening. Broadcast payloads and
+  client-reported RSSI are not proof of physical presence and must not be used
+  as a production security boundary.
+- Native student BLE scanner apps for platforms that do not support browser BLE,
+  if device-level verification is required there, and a background-capable
+  Android broadcaster service.
+- Atlas integration tests, concurrent-load tests, Android build verification,
+  real-device BLE testing, and production security review.

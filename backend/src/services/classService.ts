@@ -1,0 +1,315 @@
+import mongoose, { Types } from 'mongoose';
+import { AcademicClass, AcademicClassFields } from '../models/AcademicClass';
+import { Enrollment } from '../models/Enrollment';
+import { Student, StudentFields } from '../models/Student';
+import { Subject } from '../models/Subject';
+import { User } from '../models/User';
+
+export interface NewClassStudent {
+  rollNumber: string;
+  enrollmentNo: string;
+  name: string;
+  email?: string;
+  mobileNumber?: string;
+}
+
+export interface NewClassInput {
+  collegeName: string;
+  branch: string;
+  semester: string;
+  section: string;
+  academicYear: string;
+  teacherIds: string[];
+  subjectIds: string[];
+  students: NewClassStudent[];
+}
+
+function objectFields(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function fieldText(fields: Record<string, unknown>, key: string) {
+  return typeof fields[key] === 'string' ? fields[key] as string : '';
+}
+
+function classOutput(
+  classRecord: AcademicClassFields & { _id: Types.ObjectId; teacherIds: unknown[]; subjectIds: unknown[] },
+  totalStudents: number
+) {
+  const teachers = classRecord.teacherIds.flatMap((value) => {
+    const fields = objectFields(value);
+    if (!fields || !fields._id) return [];
+    return [{
+      id: String(fields._id),
+      name: fieldText(fields, 'name'),
+      email: fieldText(fields, 'email'),
+      isActive: typeof fields.isActive === 'boolean' ? fields.isActive : undefined,
+    }];
+  });
+  const subjects = classRecord.subjectIds.flatMap((value) => {
+    const fields = objectFields(value);
+    if (!fields || !fields._id) return [];
+    return [{
+      id: String(fields._id),
+      code: fieldText(fields, 'code'),
+      name: fieldText(fields, 'name'),
+      type: fields.type === 'PRACTICAL' ? 'PRACTICAL' as const : 'THEORY' as const,
+      branch: fieldText(fields, 'branch') || classRecord.branch,
+      semester: fieldText(fields, 'semester') || classRecord.semester,
+      academicYear: fieldText(fields, 'academicYear') || classRecord.academicYear,
+      weeklyLectures: typeof fields.weeklyLectures === 'number' ? fields.weeklyLectures : 0,
+    }];
+  });
+  return {
+    id: String(classRecord._id),
+    collegeName: classRecord.collegeName,
+    branch: classRecord.branch,
+    semester: classRecord.semester,
+    section: classRecord.section,
+    academicYear: classRecord.academicYear,
+    teachers,
+    subjects,
+    totalStudents,
+    isActive: classRecord.isActive,
+    createdAt: (classRecord as typeof classRecord & { createdAt?: Date }).createdAt,
+  };
+}
+
+export async function listClassesForUser(userId: string, canViewAllClasses: boolean) {
+  const filter = canViewAllClasses
+    ? { isActive: true }
+    : { isActive: true, teacherIds: new Types.ObjectId(userId) };
+  const classRecords = await AcademicClass.find(filter)
+    .populate('teacherIds', 'name email role')
+    .populate('subjectIds', 'code name type')
+    .sort({ branch: 1, semester: 1, section: 1 })
+    .lean();
+  if (classRecords.length === 0) return [];
+
+  const counts = await Enrollment.aggregate<{ _id: Types.ObjectId; total: number }>([
+    {
+      $match: {
+        classId: { $in: classRecords.map((record) => record._id) },
+        isActive: true,
+      },
+    },
+    { $group: { _id: '$classId', total: { $sum: 1 } } },
+  ]);
+  const countByClass = new Map(counts.map((entry) => [String(entry._id), entry.total]));
+  return classRecords.map((record) =>
+    classOutput(
+      record as unknown as Parameters<typeof classOutput>[0],
+      countByClass.get(String(record._id)) || 0
+    )
+  );
+}
+
+export async function getClassForUser(
+  classId: string,
+  userId: string,
+  canViewAllClasses: boolean
+) {
+  if (!Types.ObjectId.isValid(classId)) return null;
+  const filter = canViewAllClasses
+    ? { _id: classId, isActive: true }
+    : { _id: classId, isActive: true, teacherIds: new Types.ObjectId(userId) };
+  const classRecord = await AcademicClass.findOne(filter)
+    .populate('teacherIds', 'name email role')
+    .populate('subjectIds', 'code name type weeklyLectures')
+    .lean();
+  if (!classRecord) return null;
+
+  const enrollments = await Enrollment.find({
+    classId: classRecord._id,
+    isActive: true,
+  })
+    .populate('studentId', 'rollNumber enrollmentNo name email mobileNumber')
+    .sort({ enrolledAt: 1 })
+    .lean();
+  const students = enrollments.flatMap((enrollment) => {
+    const student = enrollment.studentId;
+    if (!student || typeof student !== 'object' || !('_id' in student)) return [];
+    return [{
+      id: String(student._id),
+      rollNumber: student.rollNumber,
+      enrollmentNo: student.enrollmentNo,
+      name: student.name,
+    }];
+  });
+  return {
+    ...classOutput(
+      classRecord as unknown as Parameters<typeof classOutput>[0],
+      students.length
+    ),
+    students,
+  };
+}
+
+export async function createClass(input: NewClassInput, createdBy: string) {
+  const teacherIds = input.teacherIds.map((id) => new Types.ObjectId(id));
+  const subjectIds = input.subjectIds.map((id) => new Types.ObjectId(id));
+  const validTeachers = await User.countDocuments({
+    _id: { $in: teacherIds },
+    role: 'TEACHER',
+    isActive: true,
+  });
+  if (validTeachers !== new Set(input.teacherIds).size) {
+    throw new Error('One or more selected teachers are unavailable.');
+  }
+  if (subjectIds.length > 0) {
+    const validSubjects = await Subject.countDocuments({
+      _id: { $in: subjectIds },
+      branch: input.branch,
+      semester: input.semester,
+      academicYear: input.academicYear,
+      isActive: true,
+    });
+    if (validSubjects !== new Set(input.subjectIds).size) {
+      throw new Error('One or more selected subjects do not match this class.');
+    }
+  }
+
+  const dbSession = await mongoose.startSession();
+  let createdClassId: Types.ObjectId | null = null;
+  try {
+    await dbSession.withTransaction(async () => {
+      const [classRecord] = await AcademicClass.create(
+        [
+          {
+            collegeName: input.collegeName,
+            branch: input.branch,
+            semester: input.semester,
+            section: input.section,
+            academicYear: input.academicYear,
+            teacherIds,
+            subjectIds,
+            createdBy: new Types.ObjectId(createdBy),
+            isActive: true,
+          }],
+        { session: dbSession }
+      );
+      createdClassId = classRecord._id;
+
+      if (input.students.length > 0) {
+        const studentFields: StudentFields[] = input.students.map((student) => ({
+          ...student,
+          branch: input.branch,
+          semester: input.semester,
+          section: input.section,
+          academicYear: input.academicYear,
+          isActive: true,
+        }));
+        const students = await Student.insertMany(studentFields, { session: dbSession });
+        await Enrollment.insertMany(
+          students.map((student) => ({
+            classId: classRecord._id,
+            studentId: student._id,
+            isActive: true,
+          })),
+          { session: dbSession }
+        );
+      }
+    });
+  } finally {
+    await dbSession.endSession();
+  }
+  if (!createdClassId) throw new Error('Class creation did not complete.');
+  return String(createdClassId);
+}
+
+export async function addStudentToClass(classId: string, input: NewClassStudent) {
+  if (!Types.ObjectId.isValid(classId)) return null;
+  const dbSession = await mongoose.startSession();
+  let studentId: Types.ObjectId | null = null;
+  try {
+    await dbSession.withTransaction(async () => {
+      const classRecord = await AcademicClass.findOne({
+        _id: classId,
+        isActive: true,
+      }).session(dbSession);
+      if (!classRecord) return;
+
+      const [student] = await Student.create(
+        [
+          {
+            ...input,
+            branch: classRecord.branch,
+            semester: classRecord.semester,
+            section: classRecord.section,
+            academicYear: classRecord.academicYear,
+            isActive: true,
+          }],
+        { session: dbSession }
+      );
+      await Enrollment.create(
+        [{ classId: classRecord._id, studentId: student._id, isActive: true }],
+        { session: dbSession }
+      );
+      studentId = student._id;
+    });
+  } finally {
+    await dbSession.endSession();
+  }
+  return studentId ? String(studentId) : null;
+}
+
+export async function removeStudentFromClass(classId: string, studentId: string) {
+  if (!Types.ObjectId.isValid(classId) || !Types.ObjectId.isValid(studentId)) return false;
+  const enrollment = await Enrollment.findOneAndUpdate(
+    { classId, studentId, isActive: true },
+    { $set: { isActive: false } },
+    { new: true }
+  );
+  if (!enrollment) return false;
+  const remainingEnrollments = await Enrollment.countDocuments({
+    studentId,
+    isActive: true,
+  });
+  if (remainingEnrollments === 0) {
+    await Student.updateOne({ _id: studentId }, { $set: { isActive: false } });
+  }
+  return true;
+}
+
+export async function deactivateClass(classId: string) {
+  if (!Types.ObjectId.isValid(classId)) return false;
+  const dbSession = await mongoose.startSession();
+  let deactivated = false;
+  try {
+    await dbSession.withTransaction(async () => {
+      const classRecord = await AcademicClass.findOneAndUpdate(
+        { _id: classId, isActive: true },
+        { $set: { isActive: false } },
+        { new: true, session: dbSession }
+      );
+      if (!classRecord) return;
+
+      const studentIds = await Enrollment.distinct('studentId', {
+        classId: classRecord._id,
+        isActive: true,
+      }).session(dbSession);
+      await Enrollment.updateMany(
+        { classId: classRecord._id, isActive: true },
+        { $set: { isActive: false } },
+        { session: dbSession }
+      );
+      if (studentIds.length > 0) {
+        const stillEnrolledIds = await Enrollment.distinct('studentId', {
+          studentId: { $in: studentIds },
+          isActive: true,
+        }).session(dbSession);
+        await Student.updateMany(
+          { _id: { $in: studentIds, $nin: stillEnrolledIds } },
+          { $set: { isActive: false } },
+          { session: dbSession }
+        );
+      }
+      deactivated = true;
+    });
+  } finally {
+    await dbSession.endSession();
+  }
+  return deactivated;
+}

@@ -1,0 +1,175 @@
+import { Router } from 'express';
+import {
+  createAttendanceSessionHandler,
+  deleteTeacherAttendanceSessionHandler,
+  downloadAdminStudentAttendanceSummaryHandler,
+  downloadAttendanceReportHandler,
+  endAttendanceSessionHandler,
+  getAttendanceQrCodesHandler,
+  getBroadcasterConfigHandler,
+  getAdminStudentAttendanceSummaryHandler,
+  getPublicAttendanceSessionHandler,
+  getTeacherAttendanceSessionHandler,
+  listTeacherSessionsHandler,
+  listAdminAttendanceHistoryHandler,
+  listTeacherAttendanceHistoryHandler,
+  markPresentWithBluetoothHandler,
+  markPresentWithLinkHandler,
+  saveAttendanceSessionHandler,
+  setBroadcasterStatusHandler,
+  updateTeacherAttendanceRecordHandler,
+  verifyStudentEnrollmentHandler,
+} from '../controllers/attendanceSessionController';
+import {
+  getClassAttendanceHandler,
+  listDailyAttendanceHandler,
+} from '../controllers/attendanceController';
+import { requireAuth, requireRole } from '../middleware/auth';
+import { requireDatabase } from '../middleware/requireDatabase';
+import { asyncHandler } from '../middleware/asyncHandler';
+import { requireTrustedOrigin } from '../middleware/requireTrustedOrigin';
+
+const router = Router();
+router.use(requireTrustedOrigin);
+
+router.get(
+  '/sessions/:sessionId/public',
+  requireDatabase,
+  asyncHandler(getPublicAttendanceSessionHandler)
+);
+router.post(
+  '/sessions/:sessionId/enrollment',
+  requireDatabase,
+  asyncHandler(verifyStudentEnrollmentHandler)
+);
+router.post(
+  '/sessions/:sessionId/mark',
+  requireDatabase,
+  asyncHandler(markPresentWithBluetoothHandler)
+);
+router.post(
+  '/sessions/:sessionId/mark-link',
+  requireDatabase,
+  asyncHandler(markPresentWithLinkHandler)
+);
+router.get(
+  '/teacher/sessions/active',
+  requireDatabase,
+  requireAuth,
+  requireRole('TEACHER'),
+  asyncHandler(listTeacherSessionsHandler)
+);
+router.get(
+  '/teacher/history',
+  requireDatabase,
+  requireAuth,
+  requireRole('TEACHER'),
+  asyncHandler(listTeacherAttendanceHistoryHandler)
+);
+router.get(
+  '/admin/history',
+  requireDatabase,
+  requireAuth,
+  requireRole('SUPER_ADMIN'),
+  asyncHandler(listAdminAttendanceHistoryHandler)
+);
+router.get(
+  '/admin/student-summary.xlsx',
+  requireDatabase,
+  requireAuth,
+  requireRole('SUPER_ADMIN'),
+  asyncHandler(downloadAdminStudentAttendanceSummaryHandler)
+);
+router.get(
+  '/admin/student-summary',
+  requireDatabase,
+  requireAuth,
+  requireRole('SUPER_ADMIN'),
+  asyncHandler(getAdminStudentAttendanceSummaryHandler)
+);
+router.get(
+  '/sessions/:sessionId/qr-codes',
+  requireDatabase,
+  requireAuth,
+  requireRole('TEACHER'),
+  asyncHandler(getAttendanceQrCodesHandler)
+);
+router.post(
+  '/sessions',
+  requireDatabase,
+  requireAuth,
+  requireRole('TEACHER'),
+  asyncHandler(createAttendanceSessionHandler)
+);
+router.get(
+  '/sessions/:sessionId/broadcaster',
+  requireDatabase,
+  requireAuth,
+  requireRole('TEACHER'),
+  asyncHandler(getBroadcasterConfigHandler)
+);
+router.get(
+  '/sessions/:sessionId/teacher',
+  requireDatabase,
+  requireAuth,
+  requireRole('TEACHER'),
+  asyncHandler(getTeacherAttendanceSessionHandler)
+);
+router.patch(
+  '/sessions/:sessionId/attendance/:studentId',
+  requireDatabase,
+  requireAuth,
+  requireRole('TEACHER'),
+  asyncHandler(updateTeacherAttendanceRecordHandler)
+);
+router.get(
+  '/sessions/:sessionId/report/:format',
+  requireDatabase,
+  requireAuth,
+  requireRole('TEACHER', 'SUPER_ADMIN'),
+  asyncHandler(downloadAttendanceReportHandler)
+);
+router.post(
+  '/sessions/:sessionId/broadcaster',
+  requireDatabase,
+  requireAuth,
+  requireRole('TEACHER'),
+  asyncHandler(setBroadcasterStatusHandler)
+);
+router.post(
+  '/sessions/:sessionId/end',
+  requireDatabase,
+  requireAuth,
+  requireRole('TEACHER'),
+  asyncHandler(endAttendanceSessionHandler)
+);
+router.post(
+  '/sessions/:sessionId/save',
+  requireDatabase,
+  requireAuth,
+  requireRole('TEACHER'),
+  asyncHandler(saveAttendanceSessionHandler)
+);
+router.delete(
+  '/sessions/:sessionId',
+  requireDatabase,
+  requireAuth,
+  requireRole('TEACHER'),
+  asyncHandler(deleteTeacherAttendanceSessionHandler)
+);
+
+router.get(
+  '/daily',
+  requireDatabase,
+  requireAuth,
+  requireRole('SUPER_ADMIN'),
+  asyncHandler(listDailyAttendanceHandler)
+);
+router.get(
+  '/daily/class/:classId',
+  requireDatabase,
+  requireAuth,
+  requireRole('SUPER_ADMIN'),
+  asyncHandler(getClassAttendanceHandler)
+);
+export default router;

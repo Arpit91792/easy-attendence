@@ -1,0 +1,270 @@
+import { FormEvent, useEffect, useState } from 'react';
+import axios from 'axios';
+import { useParams, useSearchParams } from 'react-router-dom';
+import { CheckCircle2, Clock3, ShieldCheck } from 'lucide-react';
+import { io } from 'socket.io-client';
+import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
+import { Input } from '@/components/ui/Input';
+import { api } from '@/lib/api';
+
+interface PublicSession {
+  sessionId: string;
+  collegeName: string;
+  branch: string;
+  semester: string;
+  section: string;
+  subjectName: string;
+  teacherName: string;
+  startedAt: string;
+  expiresAt: string;
+}
+
+interface VerifiedStudent {
+  studentId: string;
+  name: string;
+  enrollmentNo: string;
+  rollNumber: string;
+}
+
+function errorMessage(error: unknown, fallback: string) {
+  return axios.isAxiosError<{ message?: string }>(error)
+    ? error.response?.data?.message || fallback
+    : fallback;
+}
+
+export function StudentAttendancePage() {
+  const { sessionId = '' } = useParams();
+  const [searchParams] = useSearchParams();
+  const token = searchParams.get('token') || '';
+  const qrCode = searchParams.get('code') || '';
+  const [session, setSession] = useState<PublicSession | null>(null);
+  const [checkinProof, setCheckinProof] = useState('');
+  const [enrollmentNo, setEnrollmentNo] = useState('');
+  const [student, setStudent] = useState<VerifiedStudent | null>(null);
+  const [markedStudent, setMarkedStudent] = useState<VerifiedStudent | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [verifyingEnrollment, setVerifyingEnrollment] = useState(false);
+  const [marking, setMarking] = useState(false);
+  const [error, setError] = useState('');
+  const [statusMessage, setStatusMessage] = useState('');
+  const [secondsRemaining, setSecondsRemaining] = useState(0);
+  const [sessionClosed, setSessionClosed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!token || !qrCode) {
+      setError('Scan the current QR code shown on the teacher screen.');
+      setLoading(false);
+      return;
+    }
+    api.get<{ session: PublicSession; checkinProof: string }>(
+      `/attendance/sessions/${encodeURIComponent(sessionId)}/public`,
+      { params: { token, code: qrCode } }
+    )
+      .then(({ data }) => {
+        if (active) {
+          setSession(data.session);
+          setCheckinProof(data.checkinProof);
+        }
+      })
+      .catch((loadError) => {
+        if (active) setError(errorMessage(loadError, 'This attendance session is unavailable.'));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [qrCode, sessionId, token]);
+
+  useEffect(() => {
+    if (!session) return;
+    const updateTimer = () => {
+      setSecondsRemaining(Math.max(0, Math.ceil((new Date(session.expiresAt).getTime() - Date.now()) / 1000)));
+    };
+    updateTimer();
+    const timerId = window.setInterval(updateTimer, 1000);
+    return () => window.clearInterval(timerId);
+  }, [session]);
+
+  useEffect(() => {
+    if (!session) return;
+    const socket = io(import.meta.env.VITE_SOCKET_URL || window.location.origin, {
+      path: '/api/socket.io',
+      withCredentials: true,
+    });
+    socket.on('connect', () => {
+      socket.emit('session:join', { sessionId, token }, (result: { success: boolean }) => {
+        if (!result.success) setStatusMessage('Live session updates unavailable; the server will still validate attendance.');
+      });
+    });
+    socket.on('attendance:closed', () => {
+      setSessionClosed(true);
+      setSecondsRemaining(0);
+      setStatusMessage('The teacher ended this attendance session.');
+    });
+    socket.on('connect_error', () => {
+      setStatusMessage('Live session updates unavailable; the server will still validate attendance.');
+    });
+    return () => {
+      socket.emit('session:leave', sessionId);
+      socket.disconnect();
+    };
+  }, [session, sessionId, student, token]);
+
+  const verifyEnrollment = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError('');
+    setStatusMessage('');
+    setVerifyingEnrollment(true);
+    setStudent(null);
+    try {
+      const response = await api.post<{ student: VerifiedStudent }>(
+        `/attendance/sessions/${encodeURIComponent(sessionId)}/enrollment`,
+        { token, checkinProof, enrollmentNo }
+      );
+      setStudent(response.data.student);
+      setStatusMessage('Enrollment verified. Continue to mark attendance.');
+    } catch (verificationError) {
+      setError(errorMessage(verificationError, 'Unable to verify enrollment number.'));
+    } finally {
+      setVerifyingEnrollment(false);
+    }
+  };
+
+  const markWithLink = async () => {
+    setError('');
+    setStatusMessage('');
+    if (!session || sessionClosed || secondsRemaining <= 0) {
+      setError('This attendance session has expired.');
+      return;
+    }
+    if (!student) {
+      setError('Verify your enrollment number before marking attendance.');
+      return;
+    }
+
+    setMarking(true);
+    try {
+      setStatusMessage('Marking attendance…');
+      await api.post(`/attendance/sessions/${encodeURIComponent(sessionId)}/mark-link`, {
+        token,
+        checkinProof,
+        enrollmentNo: student.enrollmentNo,
+      });
+      setMarkedStudent(student);
+      setStatusMessage('Attendance marked using the current QR code.');
+    } catch (markError) {
+      setError(errorMessage(markError, 'Unable to mark attendance.'));
+      setStatusMessage('Attendance was not marked.');
+    } finally {
+      setMarking(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-background p-4">
+        <p className="text-sm text-muted-foreground">Loading attendance session…</p>
+      </main>
+    );
+  }
+
+  if (markedStudent && session) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-background p-4">
+        <Card className="w-full max-w-lg">
+          <CardHeader className="text-center">
+            <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-500" />
+            <CardTitle className="mt-3">Your Attendance Has Been Marked Successfully!</CardTitle>
+            <CardDescription>{session.collegeName}</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            <p><strong>Student:</strong> {markedStudent.name}</p>
+            <p><strong>Enrollment:</strong> {markedStudent.enrollmentNo}</p>
+            <p><strong>Class:</strong> {session.branch} · Semester {session.semester} · Section {session.section}</p>
+            <p><strong>Subject:</strong> {session.subjectName}</p>
+            <p><strong>Verification:</strong> Current QR code and enrollment number.</p>
+            <p><strong>Date and time:</strong> {new Date().toLocaleString()}</p>
+            <Badge variant="success">PRESENT</Badge>
+          </CardContent>
+        </Card>
+      </main>
+    );
+  }
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-background p-4">
+      <Card className="w-full max-w-lg shadow-soft">
+        <CardHeader className="space-y-3 text-center">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+            <ShieldCheck className="h-6 w-6" />
+          </div>
+          <div>
+            <CardTitle>SmartAttend</CardTitle>
+            <CardDescription className="mt-1">{session?.collegeName || 'Attendance check-in'}</CardDescription>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-5">
+          {session ? (
+            <>
+              <div className="rounded-xl border border-border bg-muted/30 p-4 text-sm">
+                <p className="font-semibold">{session.branch} · Semester {session.semester} · Section {session.section}</p>
+                <p className="mt-1 text-muted-foreground">{session.subjectName} · {session.teacherName}</p>
+                <p className="mt-2 inline-flex items-center gap-2 text-muted-foreground">
+                  <Clock3 className="h-4 w-4" />
+                  Session time remaining: {Math.floor(secondsRemaining / 60)}:{String(secondsRemaining % 60).padStart(2, '0')}
+                </p>
+              </div>
+
+              {!student ? (
+                <form onSubmit={verifyEnrollment} className="space-y-3">
+                  <label className="block space-y-1.5 text-sm font-medium">
+                    Enter your enrollment number
+                    <Input
+                      autoComplete="off"
+                      autoFocus
+                      value={enrollmentNo}
+                      onChange={(event) => setEnrollmentNo(event.target.value)}
+                      placeholder="e.g. 0133CS241051"
+                      maxLength={120}
+                      required
+                    />
+                  </label>
+                  <Button type="submit" className="w-full" disabled={verifyingEnrollment || secondsRemaining <= 0}>
+                    {verifyingEnrollment ? 'Verifying…' : 'Continue'}
+                  </Button>
+                </form>
+              ) : (
+                <div className="space-y-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4">
+                  <div className="flex items-center gap-2 text-sm font-medium text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 className="h-4 w-4" />
+                    Enrollment verified · {student.name}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    This check-in validates the current QR scan and your enrollment. It does not verify Bluetooth or physical location.
+                  </p>
+                  <Button className="w-full" onClick={() => void markWithLink()} disabled={marking || secondsRemaining <= 0}>
+                    {marking ? 'Marking attendance…' : 'Mark attendance'}
+                  </Button>
+                </div>
+              )}
+              {statusMessage && <p role="status" className="text-sm text-muted-foreground">{statusMessage}</p>}
+              {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+              {(sessionClosed || secondsRemaining <= 0) && (
+                <p role="alert" className="text-sm text-destructive">
+                  {sessionClosed ? 'This attendance session has ended.' : 'This attendance session has expired.'}
+                </p>
+              )}
+            </>
+          ) : (
+            <p role="alert" className="text-sm text-destructive">{error || 'This attendance session is unavailable.'}</p>
+          )}
+        </CardContent>
+      </Card>
+    </main>
+  );
+}

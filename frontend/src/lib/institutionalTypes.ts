@@ -1,0 +1,39 @@
+export interface InstitutionStudent {
+  id: string;
+  rollNumber: string;
+  enrollmentNo: string;
+  name: string;
+}
+
+export interface InstitutionTeacher {
+  id: string;
+  name: string;
+  email: string;
+  isActive?: boolean;
+}
+
+export interface InstitutionSubject {
+  id: string;
+  code: string;
+  name: string;
+  type: 'THEORY' | 'PRACTICAL';
+  branch: string;
+  semester: string;
+  academicYear: string;
+  weeklyLectures: number;
+}
+
+export interface InstitutionClass {
+  id: string;
+  collegeName: string;
+  branch: string;
+  semester: string;
+  section: string;
+  academicYear: string;
+  teachers: InstitutionTeacher[];
+  subjects: InstitutionSubject[];
+  totalStudents: number;
+  students?: InstitutionStudent[];
+  isActive: boolean;
+  createdAt: string;
+}
