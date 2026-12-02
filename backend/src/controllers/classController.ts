@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { Types } from 'mongoose';
 import { z } from 'zod';
 import { AuthenticatedRequest } from '../middleware/auth';
+import { objectIdParamSchema, parseRouteParam } from '../middleware/routeParams';
 import {
   addStudentToClass,
   createClass,
@@ -54,8 +55,16 @@ export async function getClassHandler(req: AuthenticatedRequest, res: Response) 
     res.status(401).json({ success: false, message: 'Authentication required.' });
     return;
   }
+  const classId = parseRouteParam(
+    req,
+    res,
+    'classId',
+    objectIdParamSchema,
+    'Invalid class ID.'
+  );
+  if (!classId) return;
   const classRecord = await getClassForUser(
-    req.params.classId,
+    classId,
     req.auth.userId,
     req.auth.role === 'SUPER_ADMIN' || req.auth.role === 'TEACHER'
   );
@@ -110,13 +119,21 @@ export async function createClassHandler(req: AuthenticatedRequest, res: Respons
 }
 
 export async function addStudentHandler(req: Request, res: Response) {
+  const classId = parseRouteParam(
+    req,
+    res,
+    'classId',
+    objectIdParamSchema,
+    'Invalid class ID.'
+  );
+  if (!classId) return;
   const input = studentSchema.safeParse(req.body);
   if (!input.success) {
     res.status(400).json({ success: false, message: 'Provide valid student details.' });
     return;
   }
   try {
-    const studentId = await addStudentToClass(req.params.classId, {
+    const studentId = await addStudentToClass(classId, {
       ...input.data,
       rollNumber: input.data.enrollmentNo,
     });
@@ -138,7 +155,23 @@ export async function addStudentHandler(req: Request, res: Response) {
 }
 
 export async function removeStudentHandler(req: Request, res: Response) {
-  const removed = await removeStudentFromClass(req.params.classId, req.params.studentId);
+  const classId = parseRouteParam(
+    req,
+    res,
+    'classId',
+    objectIdParamSchema,
+    'Invalid class ID.'
+  );
+  if (!classId) return;
+  const studentId = parseRouteParam(
+    req,
+    res,
+    'studentId',
+    objectIdParamSchema,
+    'Invalid student ID.'
+  );
+  if (!studentId) return;
+  const removed = await removeStudentFromClass(classId, studentId);
   if (!removed) {
     res.status(404).json({ success: false, message: 'Student enrollment not found.' });
     return;
@@ -147,7 +180,15 @@ export async function removeStudentHandler(req: Request, res: Response) {
 }
 
 export async function deleteClassHandler(req: Request, res: Response) {
-  const deleted = await deactivateClass(req.params.classId);
+  const classId = parseRouteParam(
+    req,
+    res,
+    'classId',
+    objectIdParamSchema,
+    'Invalid class ID.'
+  );
+  if (!classId) return;
+  const deleted = await deactivateClass(classId);
   if (!deleted) {
     res.status(404).json({ success: false, message: 'Class not found.' });
     return;

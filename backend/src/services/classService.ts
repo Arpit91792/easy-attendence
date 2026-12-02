@@ -2,8 +2,23 @@ import mongoose, { Types } from 'mongoose';
 import { AcademicClass, AcademicClassFields } from '../models/AcademicClass';
 import { Enrollment } from '../models/Enrollment';
 import { Student, StudentFields } from '../models/Student';
-import { Subject } from '../models/Subject';
-import { User } from '../models/User';
+import { Subject, SubjectFields } from '../models/Subject';
+import { User, UserFields } from '../models/User';
+
+type PopulatedTeacher = Pick<UserFields, 'name' | 'email' | 'role'> & {
+  _id: Types.ObjectId;
+};
+type PopulatedSubject = Pick<SubjectFields, 'code' | 'name' | 'type'> & {
+  _id: Types.ObjectId;
+};
+type PopulatedStudent = Pick<StudentFields, 'rollNumber' | 'enrollmentNo' | 'name'> & {
+  _id: Types.ObjectId;
+};
+type ClassOutputRecord = Omit<AcademicClassFields, 'teacherIds' | 'subjectIds'> & {
+  _id: Types.ObjectId;
+  teacherIds: unknown[];
+  subjectIds: unknown[];
+};
 
 export interface NewClassStudent {
   rollNumber: string;
@@ -35,7 +50,7 @@ function fieldText(fields: Record<string, unknown>, key: string) {
 }
 
 function classOutput(
-  classRecord: AcademicClassFields & { _id: Types.ObjectId; teacherIds: unknown[]; subjectIds: unknown[] },
+  classRecord: ClassOutputRecord,
   totalStudents: number
 ) {
   const teachers = classRecord.teacherIds.flatMap((value) => {
@@ -73,7 +88,7 @@ function classOutput(
     subjects,
     totalStudents,
     isActive: classRecord.isActive,
-    createdAt: (classRecord as typeof classRecord & { createdAt?: Date }).createdAt,
+    createdAt: classRecord.createdAt,
   };
 }
 
@@ -82,8 +97,8 @@ export async function listClassesForUser(userId: string, canViewAllClasses: bool
     ? { isActive: true }
     : { isActive: true, teacherIds: new Types.ObjectId(userId) };
   const classRecords = await AcademicClass.find(filter)
-    .populate('teacherIds', 'name email role')
-    .populate('subjectIds', 'code name type')
+    .populate<{ teacherIds: PopulatedTeacher[] }>('teacherIds', 'name email role')
+    .populate<{ subjectIds: PopulatedSubject[] }>('subjectIds', 'code name type')
     .sort({ branch: 1, semester: 1, section: 1 })
     .lean();
   if (classRecords.length === 0) return [];
@@ -100,7 +115,7 @@ export async function listClassesForUser(userId: string, canViewAllClasses: bool
   const countByClass = new Map(counts.map((entry) => [String(entry._id), entry.total]));
   return classRecords.map((record) =>
     classOutput(
-      record as unknown as Parameters<typeof classOutput>[0],
+      record,
       countByClass.get(String(record._id)) || 0
     )
   );
@@ -116,8 +131,8 @@ export async function getClassForUser(
     ? { _id: classId, isActive: true }
     : { _id: classId, isActive: true, teacherIds: new Types.ObjectId(userId) };
   const classRecord = await AcademicClass.findOne(filter)
-    .populate('teacherIds', 'name email role')
-    .populate('subjectIds', 'code name type weeklyLectures')
+    .populate<{ teacherIds: PopulatedTeacher[] }>('teacherIds', 'name email role')
+    .populate<{ subjectIds: PopulatedSubject[] }>('subjectIds', 'code name type weeklyLectures')
     .lean();
   if (!classRecord) return null;
 
@@ -125,12 +140,15 @@ export async function getClassForUser(
     classId: classRecord._id,
     isActive: true,
   })
-    .populate('studentId', 'rollNumber enrollmentNo name email mobileNumber')
+    .populate<{ studentId: PopulatedStudent | null }>(
+      'studentId',
+      'rollNumber enrollmentNo name email mobileNumber'
+    )
     .sort({ enrolledAt: 1 })
     .lean();
   const students = enrollments.flatMap((enrollment) => {
     const student = enrollment.studentId;
-    if (!student || typeof student !== 'object' || !('_id' in student)) return [];
+    if (!student) return [];
     return [{
       id: String(student._id),
       rollNumber: student.rollNumber,
@@ -139,10 +157,7 @@ export async function getClassForUser(
     }];
   });
   return {
-    ...classOutput(
-      classRecord as unknown as Parameters<typeof classOutput>[0],
-      students.length
-    ),
+    ...classOutput(classRecord, students.length),
     students,
   };
 }

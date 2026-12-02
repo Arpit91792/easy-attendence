@@ -6,6 +6,8 @@ export interface UserSessionFields {
   expiresAt: Date;
   revokedAt?: Date;
   userAgent?: string;
+  createdAt?: Date;
+  updatedAt?: Date;
 }
 
 const userSessionSchema = new Schema<UserSessionFields>(

@@ -9,6 +9,8 @@ export interface UserFields {
   password: string;
   role: UserRole;
   isActive: boolean;
+  createdAt?: Date;
+  updatedAt?: Date;
 }
 
 export type UserDocument = HydratedDocument<UserFields>;

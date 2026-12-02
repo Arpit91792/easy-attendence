@@ -10,6 +10,8 @@ export interface AcademicClassFields {
   subjectIds: Types.ObjectId[];
   createdBy: Types.ObjectId;
   isActive: boolean;
+  createdAt?: Date;
+  updatedAt?: Date;
 }
 
 const academicClassSchema = new Schema<AcademicClassFields>(

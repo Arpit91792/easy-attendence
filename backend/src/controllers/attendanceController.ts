@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
+import { objectIdParamSchema, parseRouteParam } from '../middleware/routeParams';
 import {
   getClassAttendanceForDay,
   getDailyAttendance,
@@ -53,13 +54,21 @@ export async function listDailyAttendanceHandler(req: Request, res: Response) {
 }
 
 export async function getClassAttendanceHandler(req: Request, res: Response) {
+  const classId = parseRouteParam(
+    req,
+    res,
+    'classId',
+    objectIdParamSchema,
+    'Provide a valid class ID and date.'
+  );
+  if (!classId) return;
   const query = z.object({ date: dateSchema }).safeParse(req.query);
-  if (!query.success || !/^[a-f\d]{24}$/i.test(req.params.classId)) {
+  if (!query.success) {
     res.status(400).json({ success: false, message: 'Provide a valid class ID and date.' });
     return;
   }
   res.json({
     success: true,
-    record: await getClassAttendanceForDay(req.params.classId, query.data.date),
+    record: await getClassAttendanceForDay(classId, query.data.date),
   });
 }

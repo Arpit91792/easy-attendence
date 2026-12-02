@@ -212,14 +212,14 @@ async function issueSession(user: UserDocument, userAgent?: string) {
   const accessToken = jwt.sign(
     { role: user.role },
     env.JWT_SECRET,
-    { subject: user.id, expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] }
+    { subject: String(user._id), expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] }
   );
   const refreshToken = jwt.sign(
     { role: user.role },
     env.JWT_REFRESH_SECRET,
     {
-      subject: user.id,
-      jwtid: session.id,
+      subject: String(user._id),
+      jwtid: String(session._id),
       expiresIn: env.JWT_REFRESH_EXPIRES_IN as jwt.SignOptions['expiresIn'],
     }
   );

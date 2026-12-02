@@ -75,7 +75,7 @@ async function bootstrap() {
         next(new Error('Authentication session is unavailable.'));
         return;
       }
-      socket.data.userId = user.id;
+      socket.data.userId = String(user._id);
       socket.data.role = user.role;
       next();
     } catch (error) {

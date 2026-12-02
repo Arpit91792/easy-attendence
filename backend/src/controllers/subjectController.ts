@@ -66,7 +66,7 @@ export async function createSubjectHandler(req: Request, res: Response) {
     res.status(201).json({
       success: true,
       subject: {
-        id: subject.id,
+        id: String(subject._id),
         code: subject.code,
         name: subject.name,
         type: subject.type,

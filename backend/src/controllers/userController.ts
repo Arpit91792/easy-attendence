@@ -1,9 +1,13 @@
 import { Request, Response } from 'express';
 import bcrypt from 'bcrypt';
-import { Types } from 'mongoose';
 import { z } from 'zod';
 import { env } from '../config/env';
 import { AuthenticatedRequest } from '../middleware/auth';
+import {
+  objectIdParamSchema,
+  parseRouteParam,
+  uuidParamSchema,
+} from '../middleware/routeParams';
 import { User } from '../models/User';
 import { UserSession } from '../models/UserSession';
 import {
@@ -57,7 +61,7 @@ export async function createUserHandler(req: Request, res: Response) {
     res.status(201).json({
       success: true,
       user: {
-        id: user.id,
+        id: String(user._id),
         name: user.name,
         email: user.email,
         role: user.role,
@@ -142,11 +146,15 @@ export async function changeTeacherPasswordHandler(req: Request, res: Response) 
       });
       return;
     }
-    if (!z.string().uuid().safeParse(req.params.userId).success) {
-      res.status(400).json({ success: false, message: 'Invalid account ID.' });
-      return;
-    }
-    const updated = await setLocalTeacherPassword(req.params.userId, input.data.newPassword);
+    const userId = parseRouteParam(
+      req,
+      res,
+      'userId',
+      uuidParamSchema,
+      'Invalid account ID.'
+    );
+    if (!userId) return;
+    const updated = await setLocalTeacherPassword(userId, input.data.newPassword);
     if (!updated) {
       res.status(404).json({ success: false, message: 'Teacher account not found.' });
       return;
@@ -155,11 +163,15 @@ export async function changeTeacherPasswordHandler(req: Request, res: Response) 
     return;
   }
 
-  if (!Types.ObjectId.isValid(req.params.userId)) {
-    res.status(400).json({ success: false, message: 'Invalid account ID.' });
-    return;
-  }
-  const user = await User.findOne({ _id: req.params.userId, role: 'TEACHER' });
+  const userId = parseRouteParam(
+    req,
+    res,
+    'userId',
+    objectIdParamSchema,
+    'Invalid account ID.'
+  );
+  if (!userId) return;
+  const user = await User.findOne({ _id: userId, role: 'TEACHER' });
   if (!user) {
     res.status(404).json({ success: false, message: 'Teacher account not found.' });
     return;
@@ -191,11 +203,15 @@ export async function updateUserStatusHandler(
       });
       return;
     }
-    if (!z.string().uuid().safeParse(req.params.userId).success) {
-      res.status(400).json({ success: false, message: 'Invalid account ID.' });
-      return;
-    }
-    const user = await updateLocalTeacherStatus(req.params.userId, input.data.isActive);
+    const userId = parseRouteParam(
+      req,
+      res,
+      'userId',
+      uuidParamSchema,
+      'Invalid account ID.'
+    );
+    if (!userId) return;
+    const user = await updateLocalTeacherStatus(userId, input.data.isActive);
     if (!user) {
       res.status(404).json({ success: false, message: 'Teacher account not found.' });
       return;
@@ -204,13 +220,17 @@ export async function updateUserStatusHandler(
     return;
   }
 
-  if (!Types.ObjectId.isValid(req.params.userId)) {
-    res.status(400).json({ success: false, message: 'Invalid account ID.' });
-    return;
-  }
+  const userId = parseRouteParam(
+    req,
+    res,
+    'userId',
+    objectIdParamSchema,
+    'Invalid account ID.'
+  );
+  if (!userId) return;
 
   const user = await User.findOneAndUpdate(
-    { _id: req.params.userId, role: 'TEACHER' },
+    { _id: userId, role: 'TEACHER' },
     { $set: { isActive: input.data.isActive } },
     { new: true, runValidators: true }
   );
@@ -227,7 +247,7 @@ export async function updateUserStatusHandler(
   res.json({
     success: true,
     user: {
-      id: user.id,
+      id: String(user._id),
       name: user.name,
       email: user.email,
       role: user.role,
@@ -245,11 +265,15 @@ export async function deleteTeacherHandler(req: Request, res: Response) {
       });
       return;
     }
-    if (!z.string().uuid().safeParse(req.params.userId).success) {
-      res.status(400).json({ success: false, message: 'Invalid account ID.' });
-      return;
-    }
-    const deleted = await deleteLocalTeacherAccount(req.params.userId);
+    const userId = parseRouteParam(
+      req,
+      res,
+      'userId',
+      uuidParamSchema,
+      'Invalid account ID.'
+    );
+    if (!userId) return;
+    const deleted = await deleteLocalTeacherAccount(userId);
     if (!deleted) {
       res.status(404).json({ success: false, message: 'Teacher account not found.' });
       return;
@@ -258,12 +282,16 @@ export async function deleteTeacherHandler(req: Request, res: Response) {
     return;
   }
 
-  if (!Types.ObjectId.isValid(req.params.userId)) {
-    res.status(400).json({ success: false, message: 'Invalid account ID.' });
-    return;
-  }
+  const userId = parseRouteParam(
+    req,
+    res,
+    'userId',
+    objectIdParamSchema,
+    'Invalid account ID.'
+  );
+  if (!userId) return;
   const user = await User.findOne({
-    _id: req.params.userId,
+    _id: userId,
     role: 'TEACHER',
   });
   if (!user) {

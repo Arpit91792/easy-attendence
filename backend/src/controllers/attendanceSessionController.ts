@@ -5,6 +5,11 @@ import PDFDocument from 'pdfkit';
 import { z } from 'zod';
 import { AuthenticatedRequest } from '../middleware/auth';
 import {
+  objectIdParamSchema,
+  parseRouteParam,
+  uuidParamSchema,
+} from '../middleware/routeParams';
+import {
   AttendanceWorkflowError,
   createAttendanceSession,
   deleteTeacherAttendanceSession,
@@ -42,6 +47,16 @@ function authenticatedTeacher(req: AuthenticatedRequest, res: Response) {
     return null;
   }
   return req.auth;
+}
+
+function parseSessionId(req: Request, res: Response) {
+  return parseRouteParam(
+    req,
+    res,
+    'sessionId',
+    uuidParamSchema,
+    'Invalid attendance session ID.'
+  );
 }
 
 export async function createAttendanceSessionHandler(
@@ -89,11 +104,13 @@ export async function getAttendanceQrCodesHandler(
 ) {
   const teacher = authenticatedTeacher(req, res);
   if (!teacher) return;
+  const sessionId = parseSessionId(req, res);
+  if (!sessionId) return;
   try {
     res.setHeader('Cache-Control', 'no-store, private');
     res.json({
       success: true,
-      ...(await getAttendanceQrCodes(req.params.sessionId, teacher.userId)),
+      ...(await getAttendanceQrCodes(sessionId, teacher.userId)),
     });
   } catch (error) {
     if (respondWithWorkflowError(error, res)) return;
@@ -253,10 +270,20 @@ export async function updateTeacherAttendanceRecordHandler(
 ) {
   const teacher = authenticatedTeacher(req, res);
   if (!teacher) return;
+  const sessionId = parseSessionId(req, res);
+  if (!sessionId) return;
+  const studentId = parseRouteParam(
+    req,
+    res,
+    'studentId',
+    objectIdParamSchema,
+    'Invalid student ID.'
+  );
+  if (!studentId) return;
   const input = z.object({
-    studentId: z.string().regex(/^[a-f\d]{24}$/i),
+    studentId: objectIdParamSchema,
     status: z.enum(['PRESENT', 'ABSENT']),
-  }).safeParse({ ...req.body, studentId: req.params.studentId });
+  }).safeParse({ ...req.body, studentId });
   if (!input.success) {
     res.status(400).json({ success: false, message: 'Provide a valid student and attendance status.' });
     return;
@@ -265,7 +292,7 @@ export async function updateTeacherAttendanceRecordHandler(
     res.json({
       success: true,
       report: await updateTeacherAttendanceRecord(
-        req.params.sessionId,
+        sessionId,
         input.data.studentId,
         teacher.userId,
         input.data.status
@@ -283,8 +310,10 @@ export async function deleteTeacherAttendanceSessionHandler(
 ) {
   const teacher = authenticatedTeacher(req, res);
   if (!teacher) return;
+  const sessionId = parseSessionId(req, res);
+  if (!sessionId) return;
   try {
-    await deleteTeacherAttendanceSession(req.params.sessionId, teacher.userId);
+    await deleteTeacherAttendanceSession(sessionId, teacher.userId);
     res.json({ success: true });
   } catch (error) {
     if (respondWithWorkflowError(error, res)) return;
@@ -298,10 +327,12 @@ export async function getBroadcasterConfigHandler(
 ) {
   const teacher = authenticatedTeacher(req, res);
   if (!teacher) return;
+  const sessionId = parseSessionId(req, res);
+  if (!sessionId) return;
   try {
     res.json({
       success: true,
-      ...(await getBroadcasterConfig(req.params.sessionId, teacher.userId)),
+      ...(await getBroadcasterConfig(sessionId, teacher.userId)),
     });
   } catch (error) {
     if (respondWithWorkflowError(error, res)) return;
@@ -315,10 +346,12 @@ export async function getTeacherAttendanceSessionHandler(
 ) {
   const teacher = authenticatedTeacher(req, res);
   if (!teacher) return;
+  const sessionId = parseSessionId(req, res);
+  if (!sessionId) return;
   try {
     res.json({
       success: true,
-      ...(await getTeacherAttendanceSession(req.params.sessionId, teacher.userId)),
+      ...(await getTeacherAttendanceSession(sessionId, teacher.userId)),
     });
   } catch (error) {
     if (respondWithWorkflowError(error, res)) return;
@@ -339,10 +372,12 @@ export async function setBroadcasterStatusHandler(
   }
   const teacher = authenticatedTeacher(req, res);
   if (!teacher) return;
+  const sessionId = parseSessionId(req, res);
+  if (!sessionId) return;
   try {
     const status = input.data.status.toUpperCase() as 'BROADCASTING' | 'STOPPED' | 'UNAVAILABLE';
     const result = await setBroadcasterStatus(
-      req.params.sessionId,
+      sessionId,
       teacher.userId,
       status
     );
@@ -354,6 +389,8 @@ export async function setBroadcasterStatusHandler(
 }
 
 export async function getPublicAttendanceSessionHandler(req: Request, res: Response) {
+  const sessionId = parseSessionId(req, res);
+  if (!sessionId) return;
   const token = z.string().min(32).max(256).safeParse(req.query.token);
   const qrCode = z.string().min(45).max(64).safeParse(req.query.code);
   if (!token.success || !qrCode.success) {
@@ -361,7 +398,7 @@ export async function getPublicAttendanceSessionHandler(req: Request, res: Respo
     return;
   }
   try {
-    const session = await getPublicSession(req.params.sessionId, token.data, qrCode.data);
+    const session = await getPublicSession(sessionId, token.data, qrCode.data);
     const { checkinProof, ...publicSession } = session;
     res.json({
       success: true,
@@ -375,6 +412,8 @@ export async function getPublicAttendanceSessionHandler(req: Request, res: Respo
 }
 
 export async function verifyStudentEnrollmentHandler(req: Request, res: Response) {
+  const sessionId = parseSessionId(req, res);
+  if (!sessionId) return;
   const input = z.object({
     token: z.string().min(32).max(256),
     checkinProof: z.string().min(45).max(128),
@@ -388,7 +427,7 @@ export async function verifyStudentEnrollmentHandler(req: Request, res: Response
     res.json({
       success: true,
       student: await verifyStudentForSession(
-        req.params.sessionId,
+        sessionId,
         input.data.token,
         input.data.checkinProof,
         input.data.enrollmentNo
@@ -401,6 +440,8 @@ export async function verifyStudentEnrollmentHandler(req: Request, res: Response
 }
 
 export async function markPresentWithBluetoothHandler(req: Request, res: Response) {
+  const sessionId = parseSessionId(req, res);
+  if (!sessionId) return;
   const input = z.object({
     token: z.string().min(32).max(256),
     enrollmentNo: z.string().trim().min(1).max(120),
@@ -414,7 +455,7 @@ export async function markPresentWithBluetoothHandler(req: Request, res: Respons
   }
   try {
     const record = await markPresentWithBluetooth({
-      sessionId: req.params.sessionId,
+      sessionId,
       publicToken: input.data.token,
       enrollmentNo: input.data.enrollmentNo,
       deviceId: input.data.deviceId,
@@ -422,8 +463,8 @@ export async function markPresentWithBluetoothHandler(req: Request, res: Respons
       rssi: input.data.rssi,
     });
     const io = req.app.get('io') as SocketIOServer | undefined;
-    io?.to(`session:${req.params.sessionId}:teachers`).emit('attendance:update', record);
-    io?.to(`session:${req.params.sessionId}:participants`).emit('attendance:count', {
+    io?.to(`session:${sessionId}:teachers`).emit('attendance:update', record);
+    io?.to(`session:${sessionId}:participants`).emit('attendance:count', {
       present: record.presentCount,
     });
     res.status(201).json({ success: true, record });
@@ -434,6 +475,8 @@ export async function markPresentWithBluetoothHandler(req: Request, res: Respons
 }
 
 export async function markPresentWithLinkHandler(req: Request, res: Response) {
+  const sessionId = parseSessionId(req, res);
+  if (!sessionId) return;
   const input = z.object({
     token: z.string().min(32).max(256),
     checkinProof: z.string().min(45).max(128),
@@ -445,14 +488,14 @@ export async function markPresentWithLinkHandler(req: Request, res: Response) {
   }
   try {
     const record = await markPresentWithLink({
-      sessionId: req.params.sessionId,
+      sessionId,
       publicToken: input.data.token,
       checkinProof: input.data.checkinProof,
       enrollmentNo: input.data.enrollmentNo,
     });
     const io = req.app.get('io') as SocketIOServer | undefined;
-    io?.to(`session:${req.params.sessionId}:teachers`).emit('attendance:update', record);
-    io?.to(`session:${req.params.sessionId}:participants`).emit('attendance:count', {
+    io?.to(`session:${sessionId}:teachers`).emit('attendance:update', record);
+    io?.to(`session:${sessionId}:participants`).emit('attendance:count', {
       present: record.presentCount,
     });
     res.status(201).json({ success: true, record });
@@ -468,11 +511,13 @@ export async function endAttendanceSessionHandler(
 ) {
   const teacher = authenticatedTeacher(req, res);
   if (!teacher) return;
+  const sessionId = parseSessionId(req, res);
+  if (!sessionId) return;
   try {
-    const report = await endAttendanceSession(req.params.sessionId, teacher.userId);
+    const report = await endAttendanceSession(sessionId, teacher.userId);
     const io = req.app.get('io') as SocketIOServer | undefined;
-    io?.to(`session:${req.params.sessionId}:teachers`).emit('attendance:closed');
-    io?.to(`session:${req.params.sessionId}:participants`).emit('attendance:closed');
+    io?.to(`session:${sessionId}:teachers`).emit('attendance:closed');
+    io?.to(`session:${sessionId}:participants`).emit('attendance:closed');
     res.json({ success: true, report });
   } catch (error) {
     if (respondWithWorkflowError(error, res)) return;
@@ -486,10 +531,12 @@ export async function saveAttendanceSessionHandler(
 ) {
   const teacher = authenticatedTeacher(req, res);
   if (!teacher) return;
+  const sessionId = parseSessionId(req, res);
+  if (!sessionId) return;
   try {
     res.json({
       success: true,
-      report: await saveAttendanceSession(req.params.sessionId, teacher.userId),
+      report: await saveAttendanceSession(sessionId, teacher.userId),
     });
   } catch (error) {
     if (respondWithWorkflowError(error, res)) return;
@@ -501,19 +548,24 @@ export async function downloadAttendanceReportHandler(
   req: AuthenticatedRequest,
   res: Response
 ) {
-  const format = z.enum(['pdf', 'xlsx']).safeParse(req.params.format);
-  if (!format.success) {
-    res.status(400).json({ success: false, message: 'Choose a PDF or Excel report.' });
-    return;
-  }
+  const sessionId = parseSessionId(req, res);
+  if (!sessionId) return;
+  const format = parseRouteParam(
+    req,
+    res,
+    'format',
+    z.enum(['pdf', 'xlsx']),
+    'Choose a PDF or Excel report.'
+  );
+  if (!format) return;
   try {
     let report: Awaited<ReturnType<typeof getAttendanceSessionReport>>;
     if (req.auth?.role === 'SUPER_ADMIN') {
-      report = await getAttendanceSessionReport(req.params.sessionId);
+      report = await getAttendanceSessionReport(sessionId);
     } else {
       const teacher = authenticatedTeacher(req, res);
       if (!teacher) return;
-      report = await getTeacherAttendanceSession(req.params.sessionId, teacher.userId);
+      report = await getTeacherAttendanceSession(sessionId, teacher.userId);
     }
     if (report.session.status === 'ACTIVE') {
       res.status(409).json({ success: false, message: 'End the attendance session before downloading its report.' });
@@ -522,7 +574,7 @@ export async function downloadAttendanceReportHandler(
     const { session, students, totals } = report;
     const date = new Date(session.startedAt).toISOString().slice(0, 10);
     const filename = `attendance-${session.sessionId}`;
-    if (format.data === 'xlsx') {
+    if (format === 'xlsx') {
       const workbook = new ExcelJS.Workbook();
       const sheet = workbook.addWorksheet('Attendance');
       sheet.addRows([

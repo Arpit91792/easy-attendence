@@ -18,6 +18,7 @@ import {
   rotateSession,
   setAuthCookies,
 } from '../services/authService';
+import { objectIdParamSchema, parseRouteParam } from '../middleware/routeParams';
 
 const loginSchema = z.object({
   email: z.string().trim().email().max(254),
@@ -25,14 +26,17 @@ const loginSchema = z.object({
 });
 
 function publicUser(user: {
-  id: string;
+  id?: string;
+  _id?: Types.ObjectId;
   name: string;
   email: string;
   role: string;
   isActive: boolean;
 }) {
+  const id = user.id ?? (user._id ? String(user._id) : null);
+  if (!id) throw new Error('Authenticated user is missing an ID.');
   return {
-    id: user.id,
+    id,
     name: user.name,
     email: user.email,
     role: user.role,
@@ -220,12 +224,16 @@ export async function revokeSessionHandler(req: AuthenticatedRequest, res: Respo
     res.status(401).json({ success: false, message: 'Authentication required.' });
     return;
   }
-  if (!Types.ObjectId.isValid(req.params.sessionId)) {
-    res.status(400).json({ success: false, message: 'Invalid session ID.' });
-    return;
-  }
+  const sessionId = parseRouteParam(
+    req,
+    res,
+    'sessionId',
+    objectIdParamSchema,
+    'Invalid session ID.'
+  );
+  if (!sessionId) return;
   const result = await UserSession.updateOne(
-    { _id: req.params.sessionId, userId: req.auth.userId, revokedAt: null },
+    { _id: sessionId, userId: req.auth.userId, revokedAt: null },
     { $set: { revokedAt: new Date() } }
   );
   if (result.matchedCount === 0) {

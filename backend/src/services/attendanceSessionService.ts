@@ -1,14 +1,23 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
 import mongoose, { Types } from 'mongoose';
 import { env } from '../config/env';
-import { AcademicClass } from '../models/AcademicClass';
+import { AcademicClass, AcademicClassFields } from '../models/AcademicClass';
 import { AttendanceRecord } from '../models/AttendanceRecord';
 import { AttendanceSession } from '../models/AttendanceSession';
 import { AuditLog } from '../models/AuditLog';
 import { Enrollment } from '../models/Enrollment';
 import { Student } from '../models/Student';
-import { Subject } from '../models/Subject';
-import { User } from '../models/User';
+import { Subject, SubjectFields } from '../models/Subject';
+import { User, UserFields } from '../models/User';
+
+type PopulatedClass = Pick<
+  AcademicClassFields,
+  'collegeName' | 'branch' | 'semester' | 'section' | 'academicYear'
+> & { _id: Types.ObjectId };
+type PopulatedSubject = Pick<SubjectFields, 'name' | 'code'> & {
+  _id: Types.ObjectId;
+};
+type PopulatedTeacher = Pick<UserFields, 'name'> & { _id: Types.ObjectId };
 
 const QR_CODE_BATCH_SECONDS = 60;
 const QR_CODE_MAX_AGE_MS = 2_000;
@@ -309,24 +318,21 @@ export async function getActiveSessionsForTeacher(teacherId: string) {
     status: 'ACTIVE',
     expiresAt: { $gt: now },
   })
-    .populate('classId', 'collegeName branch semester section academicYear')
-    .populate('subjectId', 'name code')
+    .populate<{ classId: PopulatedClass | null }>(
+      'classId',
+      'collegeName branch semester section academicYear'
+    )
+    .populate<{ subjectId: PopulatedSubject | null }>('subjectId', 'name code')
     .select('+publicToken')
     .sort({ startedAt: -1 })
     .lean();
   return sessions.map((session) => ({
     id: session.sessionId,
-    classId: session.classId && typeof session.classId === 'object' && '_id' in session.classId
-      ? String(session.classId._id)
-      : '',
-    className:
-      session.classId && typeof session.classId === 'object' && 'branch' in session.classId
-        ? `${session.classId.branch} · Semester ${session.classId.semester} · Section ${session.classId.section}`
-        : 'Class',
-    subjectName:
-      session.subjectId && typeof session.subjectId === 'object' && 'name' in session.subjectId
-        ? session.subjectId.name
-        : 'Subject',
+    classId: session.classId ? String(session.classId._id) : '',
+    className: session.classId
+      ? `${session.classId.branch} · Semester ${session.classId.semester} · Section ${session.classId.section}`
+      : 'Class',
+    subjectName: session.subjectId?.name || 'Subject',
     startedAt: session.startedAt,
     expiresAt: session.expiresAt,
     lectureNumber: session.lectureNumber,
@@ -718,9 +724,12 @@ export async function saveAttendanceSession(sessionId: string, teacherId: string
 
 export async function getAttendanceSessionReport(sessionId: string) {
   const session = await AttendanceSession.findOne({ sessionId })
-    .populate('classId', 'collegeName branch semester section academicYear')
-    .populate('subjectId', 'name code')
-    .populate('teacherId', 'name')
+    .populate<{ classId: PopulatedClass | null }>(
+      'classId',
+      'collegeName branch semester section academicYear'
+    )
+    .populate<{ subjectId: PopulatedSubject | null }>('subjectId', 'name code')
+    .populate<{ teacherId: PopulatedTeacher | null }>('teacherId', 'name')
     .lean();
   if (!session) {
     throw new AttendanceWorkflowError('Attendance session not found.', 404, 'NOT_FOUND');
@@ -799,9 +808,12 @@ export async function getAttendanceSessionReport(sessionId: string) {
 
 async function getAttendanceHistory(query: Record<string, unknown>, limit?: number) {
   const sessionsQuery = AttendanceSession.find(query)
-    .populate('classId', 'collegeName branch semester section academicYear')
-    .populate('subjectId', 'name code')
-    .populate('teacherId', 'name')
+    .populate<{ classId: PopulatedClass | null }>(
+      'classId',
+      'collegeName branch semester section academicYear'
+    )
+    .populate<{ subjectId: PopulatedSubject | null }>('subjectId', 'name code')
+    .populate<{ teacherId: PopulatedTeacher | null }>('teacherId', 'name')
     .sort({ startedAt: -1 });
   if (limit) sessionsQuery.limit(limit);
   const sessions = await sessionsQuery.lean();

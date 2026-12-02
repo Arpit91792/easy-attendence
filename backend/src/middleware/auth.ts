@@ -108,7 +108,7 @@ export const requireAuth: RequestHandler = asyncHandler(async (req, res, next) =
   }
 
   (req as AuthenticatedRequest).auth = {
-    userId: user.id,
+    userId: String(user._id),
     role: user.role,
     name: user.name,
     email: user.email,
