@@ -120,7 +120,10 @@ export function StudentMarkPage() {
               }
               if (scannerRef.current === scanner) scannerRef.current = null;
               setIsScanning(false);
-              const params = new URLSearchParams(qrValues);
+              const params = new URLSearchParams();
+              Object.entries(qrValues).forEach(([key, value]) => {
+                if (value !== undefined) params.set(key, value);
+              });
               navigate({ pathname: '/student-mark', search: `?${params.toString()}` }, { replace: true });
             })
             .catch(() => {

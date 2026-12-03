@@ -294,7 +294,7 @@ export function TeacherClassAttendancePage() {
         if (active) setError(requestError(loadError, 'Unable to refresh the closed session.'));
       });
     });
-    socket.on('connect_error', (connectError) => {
+    socket.on('connect_error', (connectError: Error) => {
       if (active) setError(connectError.message || 'Live updates are unavailable.');
     });
     const refreshId = window.setInterval(() => {
