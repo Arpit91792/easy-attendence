@@ -1,4 +1,4 @@
-import { NextFunction, Request, RequestHandler, Response } from 'express';
+import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import jwt, { JwtPayload } from 'jsonwebtoken';
 import { env } from '../config/env';
 import { User, UserRole } from '../models/User';
@@ -9,14 +9,24 @@ import {
   isLocalAuthAvailable,
 } from '../services/authService';
 
+export interface AuthenticatedUser {
+  userId: string;
+  role: UserRole;
+  name?: string;
+  email?: string;
+  localAuth?: boolean;
+}
+
+declare global {
+  namespace Express {
+    interface Request {
+      auth?: AuthenticatedUser;
+    }
+  }
+}
+
 export interface AuthenticatedRequest extends Request {
-  auth?: {
-    userId: string;
-    role: UserRole;
-    name?: string;
-    email?: string;
-    localAuth?: boolean;
-  };
+  auth?: AuthenticatedUser;
 }
 
 const LOGIN_ROLES: UserRole[] = ['SUPER_ADMIN', 'TEACHER'];
@@ -55,7 +65,7 @@ export const requireAuth: RequestHandler = asyncHandler(async (req, res, next) =
       payload.role === 'SUPER_ADMIN' &&
       payload.email === env.LOCAL_ADMIN_EMAIL
     ) {
-      (req as AuthenticatedRequest).auth = {
+      req.auth = {
         userId: 'local-admin',
         role: 'SUPER_ADMIN',
         name: env.LOCAL_ADMIN_NAME,
@@ -73,7 +83,7 @@ export const requireAuth: RequestHandler = asyncHandler(async (req, res, next) =
         payload.email === teacher.email &&
         payload.name === teacher.name
       ) {
-        (req as AuthenticatedRequest).auth = {
+        req.auth = {
           userId: teacher.id,
           role: 'TEACHER',
           name: teacher.name,
@@ -107,7 +117,7 @@ export const requireAuth: RequestHandler = asyncHandler(async (req, res, next) =
     return;
   }
 
-  (req as AuthenticatedRequest).auth = {
+  req.auth = {
     userId: String(user._id),
     role: user.role,
     name: user.name,
@@ -118,7 +128,7 @@ export const requireAuth: RequestHandler = asyncHandler(async (req, res, next) =
 
 export function requireRole(...roles: UserRole[]) {
   return (req: Request, res: Response, next: NextFunction) => {
-    const auth = (req as AuthenticatedRequest).auth;
+    const auth = req.auth;
     if (!auth || !roles.includes(auth.role)) {
       res.status(403).json({ success: false, message: 'You do not have access to this resource.' });
       return;

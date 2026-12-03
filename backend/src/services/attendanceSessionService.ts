@@ -19,8 +19,8 @@ type PopulatedSubject = Pick<SubjectFields, 'name' | 'code'> & {
 };
 type PopulatedTeacher = Pick<UserFields, 'name'> & { _id: Types.ObjectId };
 
-const QR_CODE_BATCH_SECONDS = 60;
-const QR_CODE_MAX_AGE_MS = 2_000;
+const QR_CODE_BATCH_SECONDS = 1;
+const QR_CODE_MAX_AGE_MS = 5_000;
 const QR_CHECKIN_PROOF_TTL_MS = 5 * 60_000;
 
 export class AttendanceWorkflowError extends Error {
