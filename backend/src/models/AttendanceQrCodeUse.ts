@@ -3,6 +3,7 @@ import { Model, model, models, Schema } from 'mongoose';
 export interface AttendanceQrCodeUseFields {
   sessionId: string;
   timestamp: number;
+  deviceIdHash?: string;
   expiresAt: Date;
 }
 
@@ -10,6 +11,7 @@ const attendanceQrCodeUseSchema = new Schema<AttendanceQrCodeUseFields>(
   {
     sessionId: { type: String, required: true },
     timestamp: { type: Number, required: true },
+    deviceIdHash: { type: String },
     expiresAt: { type: Date, required: true },
   },
   { versionKey: false }

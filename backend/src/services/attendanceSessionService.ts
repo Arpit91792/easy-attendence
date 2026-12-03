@@ -52,12 +52,12 @@ function signValue(value: string) {
   return createHmac('sha256', env.JWT_SECRET).update(value).digest('base64url');
 }
 
-function createQrCode(sessionId: string, publicTokenHash: string, timestamp: number) {
+export function createQrCode(sessionId: string, publicTokenHash: string, timestamp: number) {
   const signature = signValue(`attendance-qr:v1:${sessionId}:${publicTokenHash}:${timestamp}`);
   return `${timestamp}.${signature}`;
 }
 
-function validateQrCode(
+export function validateQrCode(
   sessionId: string,
   publicTokenHash: string,
   qrCode: string,
@@ -76,7 +76,7 @@ function validateQrCode(
     throw new AttendanceWorkflowError(
       'This QR code has expired. Scan the current code on the teacher screen.',
       410,
-      'QR_CODE_EXPIRED'
+      'QR_EXPIRED'
     );
   }
   const expected = Buffer.from(
@@ -90,11 +90,17 @@ function validateQrCode(
   return timestamp;
 }
 
-async function consumeQrCode(sessionId: string, timestamp: number) {
+export function canReuseQrCodeUse(consumedDeviceHash: string | undefined, deviceHash: string) {
+  return consumedDeviceHash === deviceHash;
+}
+
+async function consumeQrCode(sessionId: string, timestamp: number, deviceId: string) {
+  const deviceHash = hashAttendanceDeviceId(deviceId);
   try {
     await AttendanceQrCodeUse.create({
       sessionId,
       timestamp,
+      deviceIdHash: deviceHash,
       expiresAt: new Date(timestamp + QR_CODE_MAX_AGE_MS + 1_000),
     });
   } catch (error) {
@@ -104,6 +110,10 @@ async function consumeQrCode(sessionId: string, timestamp: number) {
       'code' in error &&
       error.code === 11000
     ) {
+      const previousUse = await AttendanceQrCodeUse.findOne({ sessionId, timestamp })
+        .select('deviceIdHash')
+        .lean();
+      if (canReuseQrCodeUse(previousUse?.deviceIdHash, deviceHash)) return;
       throw new AttendanceWorkflowError(
         'This QR code or link has already been opened. Scan the current code again.',
         410,
@@ -138,7 +148,7 @@ function validateQrCheckinProof(sessionId: string, proof: string) {
     throw new AttendanceWorkflowError(
       'The QR check-in expired. Scan the current code on the teacher screen again.',
       410,
-      'QR_CHECKIN_EXPIRED'
+      'QR_EXPIRED'
     );
   }
 }
@@ -470,9 +480,9 @@ export async function getPublicSession(
   }
   if (existingDeviceRecord) {
     return {
-      checkinProof: undefined,
+      checkinProof: createQrCheckinProof(sessionId),
       alreadyMarked: false,
-      already_marked: true,
+      already_marked: false,
       deviceAlreadyUsed: true,
       attendance: {
         status: existingDeviceRecord.status,
@@ -490,7 +500,7 @@ export async function getPublicSession(
       broadcasterStatus: session.broadcasterStatus,
     };
   }
-  await consumeQrCode(sessionId, timestamp);
+  await consumeQrCode(sessionId, timestamp, deviceId);
   return {
     alreadyMarked: false,
     already_marked: false,
@@ -542,7 +552,7 @@ export async function verifyStudentForSession(
         decision: 'rejected_different_student',
       });
       throw new AttendanceWorkflowError(
-        'This device has already been used to mark attendance for this session.',
+        'This browser identity has already been used to mark attendance for another student in this session.',
         409,
         'DEVICE_ALREADY_USED'
       );
@@ -689,7 +699,7 @@ export async function markPresentWithBluetooth(input: {
           decision: 'rejected_different_student',
         });
         throw new AttendanceWorkflowError(
-          'This device has already been used to mark attendance for this session.',
+          'This browser identity has already been used to mark attendance for another student in this session.',
           409,
           'DEVICE_ALREADY_USED'
         );
@@ -755,7 +765,7 @@ export async function markPresentWithBluetooth(input: {
           decision: 'rejected_duplicate_key_device',
         });
         throw new AttendanceWorkflowError(
-          'This device has already been used to mark attendance for this session.',
+          'This browser identity has already been used to mark attendance for another student in this session.',
           409,
           'DEVICE_ALREADY_USED'
         );
@@ -868,7 +878,7 @@ export async function markPresentWithLink(input: {
           decision: 'rejected_different_student',
         });
         throw new AttendanceWorkflowError(
-          'This device has already been used to mark attendance for this session.',
+          'This browser identity has already been used to mark attendance for another student in this session.',
           409,
           'DEVICE_ALREADY_USED'
         );
@@ -932,7 +942,7 @@ export async function markPresentWithLink(input: {
           decision: 'rejected_duplicate_key_device',
         });
         throw new AttendanceWorkflowError(
-          'This device has already been used to mark attendance for this session.',
+          'This browser identity has already been used to mark attendance for another student in this session.',
           409,
           'DEVICE_ALREADY_USED'
         );

@@ -87,6 +87,16 @@ function attendanceErrorData(error: unknown): AttendanceErrorData {
   return error.response?.data || {};
 }
 
+function attendanceErrorMessage(error: unknown, fallback: string) {
+  const { code } = attendanceErrorData(error);
+  if (code === 'QR_EXPIRED') return 'This QR code has expired. Scan the current code shown by the teacher.';
+  if (code === 'SESSION_CLOSED') return 'This attendance session has ended or closed.';
+  if (code === 'DEVICE_IDENTITY_REQUIRED' || code === 'DEVICE_IDENTITY_MISMATCH') {
+    return 'Your attendance browser identity is unavailable. Use the browser profile where you previously opened this link.';
+  }
+  return errorMessage(error, fallback);
+}
+
 export function StudentAttendancePage() {
   const { sessionId = '' } = useParams();
   const [searchParams] = useSearchParams();
@@ -103,6 +113,7 @@ export function StudentAttendancePage() {
   const [markedStudent, setMarkedStudent] = useState<VerifiedStudent | null>(null);
   const [alreadyMarked, setAlreadyMarked] = useState<AttendanceSummary | null>(null);
   const [deviceRestricted, setDeviceRestricted] = useState(false);
+  const [deviceHasAttendanceRecord, setDeviceHasAttendanceRecord] = useState(false);
   const [loading, setLoading] = useState(true);
   const [verifyingEnrollment, setVerifyingEnrollment] = useState(false);
   const [marking, setMarking] = useState(false);
@@ -130,7 +141,7 @@ export function StudentAttendancePage() {
     ).catch(
       (loadError: unknown) => {
         const { code } = attendanceErrorData(loadError);
-        if (code === 'DEVICE_ID_MISMATCH' && storedDeviceId) {
+        if (code === 'DEVICE_IDENTITY_MISMATCH' && storedDeviceId) {
           return requestPublicAttendanceSession(sessionId, token, qrCode);
         }
         throw loadError;
@@ -144,7 +155,7 @@ export function StudentAttendancePage() {
           setSession(data.session);
           if (data.checkinProof) setCheckinProof(data.checkinProof);
           if (data.deviceAlreadyUsed) {
-            setDeviceRestricted(true);
+            setDeviceHasAttendanceRecord(true);
           } else if (data.alreadyMarked || data.already_marked) {
             setAlreadyMarked(data.attendance || { status: 'PRESENT' });
           }
@@ -153,11 +164,11 @@ export function StudentAttendancePage() {
       .catch((loadError) => {
         if (!active) return;
         const { code } = attendanceErrorData(loadError);
-        if (code === 'DEVICE_ID_MISMATCH' || code === 'DEVICE_ID_UNVERIFIED') {
+        if (code === 'DEVICE_IDENTITY_MISMATCH' || code === 'DEVICE_IDENTITY_REQUIRED') {
           setIdentityNeedsSetup(true);
           return;
         }
-        setError(errorMessage(loadError, 'This attendance session is unavailable.'));
+        setError(attendanceErrorMessage(loadError, 'This attendance session is unavailable.'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -174,9 +185,9 @@ export function StudentAttendancePage() {
     }
     setSettingUpIdentity(true);
     setError('');
-    const newDeviceId = getStoredAttendanceDeviceId() || createAttendanceDeviceId();
-    storeAttendanceDeviceId(newDeviceId);
     try {
+      const newDeviceId = getStoredAttendanceDeviceId() || createAttendanceDeviceId();
+      storeAttendanceDeviceId(newDeviceId);
       const response = await requestPublicAttendanceSession(
         sessionId,
         token,
@@ -185,7 +196,7 @@ export function StudentAttendancePage() {
         true
       ).catch((setupError: unknown) => {
         const { code } = attendanceErrorData(setupError);
-        if (code === 'DEVICE_ID_MISMATCH') {
+        if (code === 'DEVICE_IDENTITY_MISMATCH') {
           return requestPublicAttendanceSession(sessionId, token, qrCode);
         }
         throw setupError;
@@ -195,17 +206,17 @@ export function StudentAttendancePage() {
       setSession(response.data.session);
       if (response.data.checkinProof) setCheckinProof(response.data.checkinProof);
       if (response.data.deviceAlreadyUsed) {
-        setDeviceRestricted(true);
+        setDeviceHasAttendanceRecord(true);
       } else if (response.data.alreadyMarked || response.data.already_marked) {
         setAlreadyMarked(response.data.attendance || { status: 'PRESENT' });
       }
       setIdentityNeedsSetup(false);
     } catch (setupError) {
       const { code } = attendanceErrorData(setupError);
-      if (code === 'DEVICE_ID_MISMATCH' || code === 'DEVICE_ID_UNVERIFIED') {
+      if (code === 'DEVICE_IDENTITY_MISMATCH' || code === 'DEVICE_IDENTITY_REQUIRED') {
         setError('This browser identity could not be established. Reopen the link in the browser profile you used before.');
       } else {
-        setError(errorMessage(setupError, 'This attendance session is unavailable.'));
+        setError(attendanceErrorMessage(setupError, 'This attendance session is unavailable.'));
       }
     } finally {
       setSettingUpIdentity(false);
@@ -283,7 +294,7 @@ export function StudentAttendancePage() {
       } else if (code === 'ALREADY_MARKED' || already_marked) {
         setAlreadyMarked(attendance || { status: 'PRESENT' });
       } else {
-        setError(errorMessage(verificationError, 'Unable to verify enrollment number.'));
+        setError(attendanceErrorMessage(verificationError, 'Unable to verify enrollment number.'));
       }
     } finally {
       setVerifyingEnrollment(false);
@@ -327,7 +338,7 @@ export function StudentAttendancePage() {
       } else if (code === 'ALREADY_MARKED' || already_marked) {
         setAlreadyMarked(attendance || { status: 'PRESENT' });
       } else {
-        setError(errorMessage(markError, 'Unable to mark attendance.'));
+        setError(attendanceErrorMessage(markError, 'Unable to mark attendance.'));
         setStatusMessage('Attendance was not marked.');
       }
     } finally {
@@ -382,8 +393,8 @@ export function StudentAttendancePage() {
           <CardContent className="space-y-3 text-sm">
             <p>
               {alreadyMarked
-                ? 'Your attendance has already been recorded on this device for this session.'
-                : 'This device has already been used to mark attendance for this session.'}
+                ? 'Your attendance has already been recorded for this browser identity in this session.'
+                : 'This browser identity has already been used to mark attendance for another student in this session.'}
             </p>
             {alreadyMarked && (
               <div className="flex flex-wrap items-center gap-3">
@@ -462,6 +473,11 @@ export function StudentAttendancePage() {
 
               {!student ? (
                 <form onSubmit={verifyEnrollment} className="space-y-3">
+                  {deviceHasAttendanceRecord && (
+                    <p className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm text-amber-800 dark:text-amber-200">
+                      Attendance is already recorded for this browser identity. Verify your enrollment number to see whether it is yours.
+                    </p>
+                  )}
                   <label className="block space-y-1.5 text-sm font-medium">
                     Enter your enrollment number
                     <Input

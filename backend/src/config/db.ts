@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import mongoose from 'mongoose';
 import { AcademicClass } from '../models/AcademicClass';
 import { AttendanceQrCodeUse } from '../models/AttendanceQrCodeUse';
@@ -9,6 +10,90 @@ import { Student } from '../models/Student';
 import { StudentDevice } from '../models/StudentDevice';
 import { Subject } from '../models/Subject';
 import { env } from './env';
+
+function hasRequiredAttendanceIndexes(
+  indexes: Awaited<ReturnType<typeof AttendanceRecord.listIndexes>>
+) {
+  const deviceIndexVerified = indexes.some(
+    (index) =>
+      index.unique === true &&
+      index.key.sessionId === 1 &&
+      index.key.deviceId === 1 &&
+      Object.keys(index.key).length === 2 &&
+      index.partialFilterExpression?.deviceId?.$type === 'string'
+  );
+  const studentIndexVerified = indexes.some(
+    (index) =>
+      index.unique === true &&
+      index.key.sessionId === 1 &&
+      index.key.studentId === 1 &&
+      Object.keys(index.key).length === 2
+  );
+  return deviceIndexVerified && studentIndexVerified;
+}
+
+async function auditAttendanceRecordsBeforeIndexCreation() {
+  const db = mongoose.connection.db;
+  if (!db) throw new Error('MongoDB connection is not available for attendance index audit.');
+
+  const collection = AttendanceRecord.collection;
+  const collectionExists = await db
+    .listCollections({ name: collection.collectionName }, { nameOnly: true })
+    .hasNext();
+  if (!collectionExists) return;
+
+  interface DuplicateGroup {
+    _id: { sessionId: string; deviceId?: string; studentId?: unknown };
+    count: number;
+  }
+
+  const [deviceDuplicates, studentDuplicates, missingDeviceIdCount] = await Promise.all([
+    collection
+      .aggregate<DuplicateGroup>([
+        { $match: { deviceId: { $type: 'string' } } },
+        {
+          $group: {
+            _id: { sessionId: '$sessionId', deviceId: '$deviceId' },
+            count: { $sum: 1 },
+          },
+        },
+        { $match: { count: { $gt: 1 } } },
+      ])
+      .toArray(),
+    collection
+      .aggregate<DuplicateGroup>([
+        { $group: { _id: { sessionId: '$sessionId', studentId: '$studentId' }, count: { $sum: 1 } } },
+        { $match: { count: { $gt: 1 } } },
+      ])
+      .toArray(),
+    collection.countDocuments({
+      $or: [{ deviceId: { $exists: false } }, { deviceId: null }, { deviceId: '' }],
+    }),
+  ]);
+
+  if (missingDeviceIdCount > 0) {
+    console.warn(
+      `[DB] ${missingDeviceIdCount} historical attendance records have no device ID; no backfill was attempted.`
+    );
+  }
+
+  if (deviceDuplicates.length > 0 || studentDuplicates.length > 0) {
+    console.error('[DB] Attendance index conflicts found; historical records were not changed.', {
+      duplicateDeviceGroups: deviceDuplicates.map((group) => ({
+        sessionId: group._id.sessionId,
+        deviceHash: group._id.deviceId
+          ? createHash('sha256').update(group._id.deviceId).digest('hex').slice(0, 12)
+          : undefined,
+        count: group.count,
+      })),
+      duplicateStudentGroups: studentDuplicates.map((group) => ({
+        sessionId: group._id.sessionId,
+        count: group.count,
+      })),
+    });
+    throw new Error('Review duplicate attendance records before creating unique attendance indexes.');
+  }
+}
 
 async function migrateActiveRecordIndexes() {
   const db = mongoose.connection.db;
@@ -100,10 +185,23 @@ export async function connectDatabase(): Promise<boolean> {
   try {
     await mongoose.connect(env.MONGODB_URI, { autoIndex: false });
     await migrateActiveRecordIndexes();
+    const db = mongoose.connection.db;
+    if (!db) throw new Error('MongoDB connection is not available for attendance index verification.');
+    const attendanceCollectionExists = await db
+      .listCollections(
+        { name: AttendanceRecord.collection.collectionName },
+        { nameOnly: true }
+      )
+      .hasNext();
+    const existingAttendanceIndexes = attendanceCollectionExists
+      ? await AttendanceRecord.listIndexes()
+      : [];
+    if (!hasRequiredAttendanceIndexes(existingAttendanceIndexes)) {
+      await auditAttendanceRecordsBeforeIndexCreation();
+    }
     await Promise.all([
       AcademicClass.createIndexes(),
       AttendanceQrCodeUse.createIndexes(),
-      AttendanceRecord.createIndexes(),
       AttendanceSession.createIndexes(),
       AuditLog.createIndexes(),
       Enrollment.createIndexes(),
@@ -111,23 +209,9 @@ export async function connectDatabase(): Promise<boolean> {
       StudentDevice.createIndexes(),
       Subject.createIndexes(),
     ]);
+    await AttendanceRecord.createIndexes();
     const attendanceIndexes = await AttendanceRecord.listIndexes();
-    const deviceIndexVerified = attendanceIndexes.some(
-      (index) =>
-        index.unique === true &&
-        index.key.sessionId === 1 &&
-        index.key.deviceId === 1 &&
-        Object.keys(index.key).length === 2 &&
-        index.partialFilterExpression?.deviceId?.$type === 'string'
-    );
-    const studentIndexVerified = attendanceIndexes.some(
-      (index) =>
-        index.unique === true &&
-        index.key.sessionId === 1 &&
-        index.key.studentId === 1 &&
-        Object.keys(index.key).length === 2
-    );
-    if (!deviceIndexVerified || !studentIndexVerified) {
+    if (!hasRequiredAttendanceIndexes(attendanceIndexes)) {
       throw new Error('MongoDB attendance uniqueness indexes are missing or misconfigured.');
     }
     console.log('[DB] Attendance uniqueness indexes verified');

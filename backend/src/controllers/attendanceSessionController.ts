@@ -452,8 +452,16 @@ export async function getPublicAttendanceSessionHandler(req: Request, res: Respo
   const qrCode = z.string().min(45).max(64).safeParse(req.query.code);
   const deviceId = z.string().uuid().optional().safeParse(req.query.deviceId);
   const initializeIdentity = z.literal('true').optional().safeParse(req.query.initializeIdentity);
-  if (!token.success || !qrCode.success || !deviceId.success || !initializeIdentity.success) {
+  if (!token.success || !qrCode.success) {
     res.status(400).json({ success: false, message: 'Scan the current attendance QR code.' });
+    return;
+  }
+  if (!deviceId.success || !initializeIdentity.success) {
+    res.status(400).json({
+      success: false,
+      code: 'DEVICE_IDENTITY_REQUIRED',
+      message: 'Attendance browser identity is invalid.',
+    });
     return;
   }
   try {
@@ -505,7 +513,16 @@ export async function verifyStudentEnrollmentHandler(req: Request, res: Response
     deviceId: z.string().uuid(),
   }).safeParse(req.body);
   if (!input.success) {
-    res.status(400).json({ success: false, message: 'Enter a valid enrollment number.' });
+    const identityIssue = input.error.issues.some((issue) => issue.path[0] === 'deviceId');
+    if (identityIssue) {
+      res.status(400).json({
+        success: false,
+        code: 'DEVICE_IDENTITY_REQUIRED',
+        message: 'Attendance browser identity is required.',
+      });
+    } else {
+      res.status(400).json({ success: false, message: 'Enter a valid enrollment number.' });
+    }
     return;
   }
   try {
@@ -547,7 +564,14 @@ export async function markPresentWithBluetoothHandler(req: Request, res: Respons
     rssi: z.number().int().min(-127).max(20),
   }).safeParse(req.body);
   if (!input.success) {
-    res.status(400).json({ success: false, message: 'Bluetooth attendance verification data is invalid.' });
+    const identityIssue = input.error.issues.some((issue) => issue.path[0] === 'deviceId');
+    res.status(400).json({
+      success: false,
+      ...(identityIssue ? { code: 'DEVICE_IDENTITY_REQUIRED' } : {}),
+      message: identityIssue
+        ? 'Attendance browser identity is required.'
+        : 'Bluetooth attendance verification data is invalid.',
+    });
     return;
   }
   try {
@@ -582,7 +606,14 @@ export async function markPresentWithLinkHandler(req: Request, res: Response) {
     deviceId: z.string().uuid(),
   }).safeParse(req.body);
   if (!input.success) {
-    res.status(400).json({ success: false, message: 'Scan the current attendance QR and enter a valid enrollment number.' });
+    const identityIssue = input.error.issues.some((issue) => issue.path[0] === 'deviceId');
+    res.status(400).json({
+      success: false,
+      ...(identityIssue ? { code: 'DEVICE_IDENTITY_REQUIRED' } : {}),
+      message: identityIssue
+        ? 'Attendance browser identity is required.'
+        : 'Scan the current attendance QR and enter a valid enrollment number.',
+    });
     return;
   }
   try {

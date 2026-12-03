@@ -3,6 +3,12 @@ import { test } from 'node:test';
 import { AttendanceRecord } from '../src/models/AttendanceRecord';
 import { classifyAttendanceConflict } from '../src/services/attendanceConflict';
 import {
+  AttendanceWorkflowError,
+  canReuseQrCodeUse,
+  createQrCode,
+  validateQrCode,
+} from '../src/services/attendanceSessionService';
+import {
   createAttendanceDeviceCookie,
   readAttendanceDeviceCookie,
   resolveAttendanceDeviceIdentity,
@@ -104,24 +110,35 @@ test('concurrent submissions on one device accept only one student', async () =>
   assert.equal(store.records.length, 1);
 });
 
-test('the browser-bound signature rejects a substituted device ID', () => {
+test('a signed cookie restores the same identity when localStorage is unavailable', () => {
   const cookie = createAttendanceDeviceCookie(deviceA);
   assert.equal(readAttendanceDeviceCookie(cookie), deviceA);
   assert.deepEqual(resolveAttendanceDeviceIdentity(undefined, cookie, false), {
     success: true,
     deviceId: deviceA,
   });
+});
+
+test('a missing or substituted browser identity requires explicit recovery', () => {
+  const cookie = createAttendanceDeviceCookie(deviceA);
   assert.deepEqual(resolveAttendanceDeviceIdentity(deviceB, cookie, false), {
     success: false,
-    reason: 'DEVICE_ID_MISMATCH',
+    reason: 'DEVICE_IDENTITY_MISMATCH',
+  });
+
+  test('reopening a QR is allowed only for the browser identity that consumed it', () => {
+    const originalDeviceHash = 'hash-a';
+    assert.equal(canReuseQrCodeUse(originalDeviceHash, originalDeviceHash), true);
+    assert.equal(canReuseQrCodeUse(originalDeviceHash, 'hash-b'), false);
+    assert.equal(canReuseQrCodeUse(undefined, originalDeviceHash), false);
   });
   assert.deepEqual(resolveAttendanceDeviceIdentity(deviceA, undefined, false), {
     success: false,
-    reason: 'DEVICE_ID_UNVERIFIED',
+    reason: 'DEVICE_IDENTITY_REQUIRED',
   });
   assert.deepEqual(resolveAttendanceDeviceIdentity(undefined, undefined, true), {
     success: false,
-    reason: 'DEVICE_ID_UNVERIFIED',
+    reason: 'DEVICE_IDENTITY_REQUIRED',
   });
   assert.deepEqual(resolveAttendanceDeviceIdentity(deviceA, undefined, true), {
     success: true,
@@ -143,4 +160,29 @@ test('the attendance schema declares both required compound unique indexes', () 
     keys.studentId === 1 &&
     options.unique === true
   ));
+});
+
+test('QR codes from one session validate only against that session ID', () => {
+  const tokenHash = 'f'.repeat(64);
+  const timestamp = Date.now();
+  const qrOne = createQrCode(sessionX, tokenHash, timestamp);
+  const qrTwo = createQrCode(sessionX, tokenHash, timestamp + 1_000);
+
+  assert.equal(validateQrCode(sessionX, tokenHash, qrOne), timestamp);
+  assert.equal(validateQrCode(sessionX, tokenHash, qrTwo), timestamp + 1_000);
+  assert.throws(
+    () => validateQrCode(sessionY, tokenHash, qrOne),
+    (error) => error instanceof AttendanceWorkflowError && error.code === 'QR_CODE_INVALID'
+  );
+});
+
+test('an expired QR code returns the stable QR_EXPIRED error code', () => {
+  const tokenHash = 'f'.repeat(64);
+  const expiredTimestamp = Date.now() - 11_000;
+  const qrCode = createQrCode(sessionX, tokenHash, expiredTimestamp);
+
+  assert.throws(
+    () => validateQrCode(sessionX, tokenHash, qrCode),
+    (error) => error instanceof AttendanceWorkflowError && error.code === 'QR_EXPIRED'
+  );
 });

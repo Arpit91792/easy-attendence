@@ -37,7 +37,10 @@ export function readAttendanceDeviceCookie(cookieValue: string | undefined) {
 
 export type AttendanceDeviceIdentityResult =
   | { success: true; deviceId: string; cookieValue?: string }
-  | { success: false; reason: 'DEVICE_ID_UNVERIFIED' | 'DEVICE_ID_MISMATCH' };
+  | {
+      success: false;
+      reason: 'DEVICE_IDENTITY_REQUIRED' | 'DEVICE_IDENTITY_MISMATCH';
+    };
 
 export function resolveAttendanceDeviceIdentity(
   submittedDeviceId: string | undefined,
@@ -49,7 +52,7 @@ export function resolveAttendanceDeviceIdentity(
   if (cookieValue) {
     if (!storedDeviceId) {
       if (!allowInitialization || !submittedDeviceId) {
-        return { success: false, reason: 'DEVICE_ID_UNVERIFIED' };
+        return { success: false, reason: 'DEVICE_IDENTITY_REQUIRED' };
       }
       const normalizedDeviceId = submittedDeviceId.toLowerCase();
       return {
@@ -59,13 +62,13 @@ export function resolveAttendanceDeviceIdentity(
       };
     }
     if (submittedDeviceId && storedDeviceId !== submittedDeviceId.toLowerCase()) {
-      return { success: false, reason: 'DEVICE_ID_MISMATCH' };
+      return { success: false, reason: 'DEVICE_IDENTITY_MISMATCH' };
     }
     return { success: true, deviceId: storedDeviceId };
   }
 
   if (!allowInitialization || !submittedDeviceId) {
-    return { success: false, reason: 'DEVICE_ID_UNVERIFIED' };
+    return { success: false, reason: 'DEVICE_IDENTITY_REQUIRED' };
   }
 
   const normalizedDeviceId = submittedDeviceId.toLowerCase();
