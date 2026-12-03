@@ -7,6 +7,7 @@ import {
   addStudentToClass,
   createClass,
   deactivateClass,
+  findExistingStudentEnrollmentNumbers,
   getClassForUser,
   listClassesForUser,
   removeStudentFromClass,
@@ -36,6 +37,10 @@ const createClassSchema = z.object({
       message: 'Enrollment numbers must be unique.',
     });
   }
+});
+
+const checkEnrollmentNumbersSchema = z.object({
+  enrollmentNumbers: z.array(z.string().trim().toUpperCase().min(1).max(120)).min(1).max(1000),
 });
 
 export async function listClassesHandler(req: AuthenticatedRequest, res: Response) {
@@ -73,6 +78,20 @@ export async function getClassHandler(req: AuthenticatedRequest, res: Response) 
     return;
   }
   res.json({ success: true, class: classRecord });
+}
+
+export async function checkEnrollmentNumbersHandler(req: Request, res: Response) {
+  const input = checkEnrollmentNumbersSchema.safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({
+      success: false,
+      message: 'Provide between 1 and 1000 valid enrollment numbers.',
+      errors: input.error.flatten().fieldErrors,
+    });
+    return;
+  }
+  const enrollmentNumbers = await findExistingStudentEnrollmentNumbers(input.data.enrollmentNumbers);
+  res.json({ success: true, enrollmentNumbers });
 }
 
 export async function createClassHandler(req: AuthenticatedRequest, res: Response) {

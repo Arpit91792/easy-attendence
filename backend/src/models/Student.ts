@@ -15,7 +15,7 @@ export interface StudentFields {
 
 const studentSchema = new Schema<StudentFields>(
   {
-    rollNumber: { type: String, required: true, trim: true, uppercase: true, maxlength: 80 },
+    rollNumber: { type: String, required: true, trim: true, uppercase: true, maxlength: 120 },
     enrollmentNo: { type: String, required: true, trim: true, uppercase: true, maxlength: 120 },
     name: { type: String, required: true, trim: true, maxlength: 120 },
     email: { type: String, trim: true, lowercase: true, maxlength: 254 },

@@ -35,6 +35,18 @@ interface StudentFormEntry {
   name: string;
 }
 
+interface NonEmptyLine {
+  lineNumber: number;
+  value: string;
+}
+
+function getNonEmptyLines(value: string): NonEmptyLine[] {
+  return value
+    .split(/\r\n|\n|\r/)
+    .map((line, index) => ({ lineNumber: index + 1, value: line.trim() }))
+    .filter(({ value: line }) => line.length > 0);
+}
+
 function getErrorMessage(error: unknown, fallback: string) {
   return axios.isAxiosError<{ message?: string }>(error)
     ? error.response?.data?.message || fallback
@@ -142,11 +154,25 @@ export function DatabaseClassesPage() {
     setNotice('');
     setSaving(true);
     try {
-      await api.post('/classes', draft);
+      const response = await api.post<{ classId: string }>('/classes', draft);
       setCreateOpen(false);
       await loadData();
+      const classId = response.data.classId;
+      setLoadingStudentsClassId(classId);
+      try {
+        const classResponse = await api.get<{ class: InstitutionClass }>(`/classes/${classId}`);
+        setStudentsByClass((current) => ({
+          ...current,
+          [classId]: classResponse.data.class.students || [],
+        }));
+        setExpandedClassId(classId);
+      } catch (requestError) {
+        setError(`Class saved, but its student list could not be loaded. ${getErrorMessage(requestError, 'Refresh the class to try again.')}`);
+      } finally {
+        setLoadingStudentsClassId((current) => current === classId ? null : current);
+      }
     } catch (requestError) {
-      setError(getErrorMessage(requestError, 'Unable to save class.'));
+      throw requestError;
     } finally {
       setSaving(false);
     }
@@ -549,22 +575,204 @@ function CreateClassModal({
   const [semester, setSemester] = useState('');
   const [section, setSection] = useState('');
   const [students, setStudents] = useState<StudentFormEntry[]>([]);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkEnrollmentText, setBulkEnrollmentText] = useState('');
+  const [bulkNameText, setBulkNameText] = useState('');
+  const [bulkError, setBulkError] = useState('');
+  const [bulkIssues, setBulkIssues] = useState<string[]>([]);
+  const [studentValidationErrors, setStudentValidationErrors] = useState<string[]>([]);
+  const [submitError, setSubmitError] = useState('');
+  const [checkingEnrollments, setCheckingEnrollments] = useState(false);
+  const [generatingStudents, setGeneratingStudents] = useState(false);
   const nextStudentId = useRef(0);
 
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const currentYear = new Date().getFullYear();
-    void onSave({
-      collegeName: import.meta.env.VITE_COLLEGE_NAME?.trim() || 'College',
-      branch: branch.trim().toUpperCase(),
-      semester: semester.trim().toUpperCase(),
-      section: section.trim().toUpperCase(),
-      academicYear: `${currentYear}-${currentYear + 1}`,
-      students: students.map(({ name, enrollmentNo }) => ({
-        name: name.trim().toUpperCase(),
-        enrollmentNo: enrollmentNo.trim().toUpperCase(),
-      })),
+  const isBusy = saving || checkingEnrollments || generatingStudents;
+
+  const generateStudents = async () => {
+    setBulkError('');
+    setBulkIssues([]);
+    setStudentValidationErrors([]);
+    const enrollmentLines = getNonEmptyLines(bulkEnrollmentText);
+    const nameLines = getNonEmptyLines(bulkNameText);
+
+    if (enrollmentLines.length !== nameLines.length) {
+      setBulkError(
+        `The columns have different numbers of entries (${enrollmentLines.length} enrollment numbers and ${nameLines.length} names). Add or remove lines so they match. No students were generated.`
+      );
+      return;
+    }
+    if (enrollmentLines.length === 0) {
+      setBulkError('Paste at least one enrollment number and one student name.');
+      return;
+    }
+    if (enrollmentLines.length > 1000) {
+      setBulkError('A class can contain at most 1000 student rows.');
+      return;
+    }
+
+    const normalizedEnrollments = enrollmentLines.map(({ value }) => value.toUpperCase());
+    const enrollmentLineNumbers = new Map<string, number[]>();
+    normalizedEnrollments.forEach((enrollmentNo, index) => {
+      const positions = enrollmentLineNumbers.get(enrollmentNo) || [];
+      positions.push(enrollmentLines[index].lineNumber);
+      enrollmentLineNumbers.set(enrollmentNo, positions);
     });
+
+    setGeneratingStudents(true);
+    try {
+      const response = await api.post<{ enrollmentNumbers: string[] }>(
+        '/classes/students/check-enrollments',
+        { enrollmentNumbers: normalizedEnrollments }
+      );
+      const existingEnrollments = new Set(
+        response.data.enrollmentNumbers.map((enrollmentNo) => enrollmentNo.trim().toUpperCase())
+      );
+      const currentEnrollments = new Set(
+        students.map(({ enrollmentNo }) => enrollmentNo.trim().toUpperCase()).filter(Boolean)
+      );
+      const issues: string[] = [];
+      const validStudents: Array<{ name: string; enrollmentNo: string }> = [];
+
+      enrollmentLines.forEach((enrollmentLine, index) => {
+        const enrollmentNo = normalizedEnrollments[index];
+        const name = nameLines[index].value.replace(/\s+/g, ' ');
+        const repeatedLines = enrollmentLineNumbers.get(enrollmentNo) || [];
+
+        if (repeatedLines.length > 1) {
+          if (repeatedLines[0] === enrollmentLine.lineNumber) {
+            issues.push(
+              `Enrollment number ${enrollmentNo} is duplicated on pasted lines ${repeatedLines.join(', ')}; all copies were skipped.`
+            );
+          }
+          return;
+        }
+        if (enrollmentNo.length > 120) {
+          issues.push(`Enrollment number on line ${enrollmentLine.lineNumber} exceeds 120 characters.`);
+          return;
+        }
+        if (name.length < 2 || name.length > 120) {
+          issues.push(`Student name on line ${nameLines[index].lineNumber} must contain 2–120 characters.`);
+          return;
+        }
+        if (currentEnrollments.has(enrollmentNo)) {
+          issues.push(
+            `Enrollment number ${enrollmentNo} on line ${enrollmentLine.lineNumber} is already in this class form.`
+          );
+          return;
+        }
+        if (existingEnrollments.has(enrollmentNo)) {
+          issues.push(
+            `Enrollment number ${enrollmentNo} on line ${enrollmentLine.lineNumber} already exists in the database.`
+          );
+          return;
+        }
+
+        validStudents.push({ name: name.toUpperCase(), enrollmentNo });
+        currentEnrollments.add(enrollmentNo);
+      });
+
+      const availableSlots = Math.max(0, 1000 - students.length);
+      if (validStudents.length > availableSlots) {
+        issues.push(`Only the first ${availableSlots} valid rows fit within the 1000-student class limit.`);
+      }
+      const rowsToAdd = validStudents.slice(0, availableSlots).map(({ name, enrollmentNo }) => ({
+        id: nextStudentId.current++,
+        name,
+        enrollmentNo,
+      }));
+      if (rowsToAdd.length > 0) {
+        setStudents((current) => [...current, ...rowsToAdd]);
+      }
+      setBulkIssues(issues);
+      if (rowsToAdd.length === 0 && issues.length === 0) {
+        setBulkError('No valid student rows were found.');
+      }
+    } catch (requestError) {
+      setBulkError(
+        `Unable to check enrollment numbers against the database. No students were generated. ${getErrorMessage(requestError, 'Try again.')}`
+      );
+    } finally {
+      setGeneratingStudents(false);
+    }
+  };
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSubmitError('');
+    setStudentValidationErrors([]);
+
+    const validationErrors: string[] = [];
+    const enrollmentPositions = new Map<string, number[]>();
+    students.forEach((student, index) => {
+      const enrollmentNo = student.enrollmentNo.trim().toUpperCase();
+      const name = student.name.trim();
+      if (!enrollmentNo) validationErrors.push(`Student row ${index + 1} needs an enrollment number.`);
+      if (enrollmentNo.length > 120) validationErrors.push(`Enrollment number in row ${index + 1} exceeds 120 characters.`);
+      if (name.length < 2 || name.length > 120) {
+        validationErrors.push(`Student name in row ${index + 1} must contain 2–120 characters.`);
+      }
+      if (enrollmentNo) {
+        const positions = enrollmentPositions.get(enrollmentNo) || [];
+        positions.push(index + 1);
+        enrollmentPositions.set(enrollmentNo, positions);
+      }
+    });
+    enrollmentPositions.forEach((positions, enrollmentNo) => {
+      if (positions.length > 1) {
+        validationErrors.push(`Enrollment number ${enrollmentNo} is duplicated in student rows ${positions.join(', ')}.`);
+      }
+    });
+    if (validationErrors.length > 0) {
+      setStudentValidationErrors(validationErrors);
+      return;
+    }
+
+    if (students.length > 0) {
+      setCheckingEnrollments(true);
+      try {
+        const response = await api.post<{ enrollmentNumbers: string[] }>(
+          '/classes/students/check-enrollments',
+          { enrollmentNumbers: students.map(({ enrollmentNo }) => enrollmentNo.trim().toUpperCase()) }
+        );
+        const existingEnrollments = new Set(
+          response.data.enrollmentNumbers.map((enrollmentNo) => enrollmentNo.trim().toUpperCase())
+        );
+        const existingRows = students.flatMap((student, index) => {
+          const enrollmentNo = student.enrollmentNo.trim().toUpperCase();
+          return existingEnrollments.has(enrollmentNo)
+            ? [`Enrollment number ${enrollmentNo} in row ${index + 1} already exists in the database.`]
+            : [];
+        });
+        if (existingRows.length > 0) {
+          setStudentValidationErrors(existingRows);
+          return;
+        }
+      } catch (requestError) {
+        setSubmitError(
+          `Unable to check enrollment numbers against the database. No class was saved. ${getErrorMessage(requestError, 'Try again.')}`
+        );
+        return;
+      } finally {
+        setCheckingEnrollments(false);
+      }
+    }
+
+    const currentYear = new Date().getFullYear();
+    try {
+      await onSave({
+        collegeName: import.meta.env.VITE_COLLEGE_NAME?.trim() || 'College',
+        branch: branch.trim().toUpperCase(),
+        semester: semester.trim().toUpperCase(),
+        section: section.trim().toUpperCase(),
+        academicYear: `${currentYear}-${currentYear + 1}`,
+        students: students.map(({ name, enrollmentNo }) => ({
+          name: name.trim().toUpperCase(),
+          enrollmentNo: enrollmentNo.trim().toUpperCase(),
+        })),
+      });
+    } catch (requestError) {
+      setSubmitError(getErrorMessage(requestError, 'Unable to save class.'));
+    }
   };
 
   return (
@@ -582,21 +790,21 @@ function CreateClassModal({
               Classes are available to all teachers.
             </p>
           </div>
-          <Button variant="outline" size="sm" onClick={onClose}>Close</Button>
+          <Button variant="outline" size="sm" onClick={onClose} disabled={isBusy}>Close</Button>
         </header>
         <form onSubmit={submit} className="space-y-5 p-5">
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="space-y-1.5 text-sm font-medium">
               Branch
-              <Input value={branch} onChange={(event) => setBranch(event.target.value.toUpperCase())} required maxLength={120} />
+              <Input value={branch} onChange={(event) => setBranch(event.target.value.toUpperCase())} required maxLength={120} disabled={isBusy} />
             </label>
             <label className="space-y-1.5 text-sm font-medium">
               Semester
-              <Input value={semester} onChange={(event) => setSemester(event.target.value.toUpperCase())} placeholder="e.g. 5" required maxLength={40} />
+              <Input value={semester} onChange={(event) => setSemester(event.target.value.toUpperCase())} placeholder="e.g. 5" required maxLength={40} disabled={isBusy} />
             </label>
             <label className="space-y-1.5 text-sm font-medium">
               Section
-              <Input value={section} onChange={(event) => setSection(event.target.value.toUpperCase())} placeholder="e.g. A" required maxLength={40} />
+              <Input value={section} onChange={(event) => setSection(event.target.value.toUpperCase())} placeholder="e.g. A" required maxLength={40} disabled={isBusy} />
             </label>
           </div>
 
@@ -608,29 +816,111 @@ function CreateClassModal({
                   Add students now, or leave this section empty and add them later.
                 </p>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  const student = {
-                    id: nextStudentId.current++,
-                    name: '',
-                    enrollmentNo: '',
-                  };
-                  setStudents((current) => [...current, student]);
-                }}
-              >
-                <UserPlus className="h-4 w-4" />
-                Add student
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isBusy || students.length >= 1000}
+                  onClick={() => {
+                    const student = {
+                      id: nextStudentId.current++,
+                      name: '',
+                      enrollmentNo: '',
+                    };
+                    setStudents((current) => [...current, student]);
+                    setStudentValidationErrors([]);
+                  }}
+                >
+                  <UserPlus className="h-4 w-4" />
+                  Add student
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isBusy}
+                  aria-expanded={bulkOpen}
+                  onClick={() => {
+                    setBulkOpen((open) => !open);
+                    setBulkError('');
+                    setBulkIssues([]);
+                  }}
+                >
+                  Bulk Add Students
+                </Button>
+              </div>
             </div>
+            {bulkOpen && (
+              <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-3">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <label className="space-y-1.5 text-sm font-medium">
+                    Enrollment Numbers
+                    <textarea
+                      className="min-h-48 w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      value={bulkEnrollmentText}
+                      disabled={isBusy}
+                      onChange={(event) => {
+                        setBulkEnrollmentText(event.target.value);
+                        setBulkError('');
+                        setBulkIssues([]);
+                      }}
+                      placeholder={'0133CS241001\n0133CS241002\n0133CS241003'}
+                    />
+                  </label>
+                  <label className="space-y-1.5 text-sm font-medium">
+                    Student Names
+                    <textarea
+                      className="min-h-48 w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      value={bulkNameText}
+                      disabled={isBusy}
+                      onChange={(event) => {
+                        setBulkNameText(event.target.value);
+                        setBulkError('');
+                        setBulkIssues([]);
+                      }}
+                      placeholder={'Rahul Sharma\nAman Verma\nPriya Singh'}
+                    />
+                  </label>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Paste one value per line. Blank lines are ignored; each enrollment number is paired with the name on the same line.
+                </p>
+                {bulkError && <p role="alert" className="text-sm text-destructive">{bulkError}</p>}
+                {bulkIssues.length > 0 && (
+                  <ul role="alert" className="list-inside list-disc space-y-1 text-sm text-destructive">
+                    {bulkIssues.map((issue, index) => <li key={`${index}:${issue}`}>{issue}</li>)}
+                  </ul>
+                )}
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={isBusy}
+                    onClick={() => setBulkOpen(false)}
+                  >
+                    Done
+                  </Button>
+                  <Button type="button" size="sm" onClick={() => void generateStudents()} disabled={isBusy}>
+                    {generatingStudents ? 'Checking and generating…' : 'Generate Students'}
+                  </Button>
+                </div>
+              </div>
+            )}
+            {studentValidationErrors.length > 0 && (
+              <ul role="alert" className="list-inside list-disc space-y-1 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+                {studentValidationErrors.map((issue, index) => <li key={`${index}:${issue}`}>{issue}</li>)}
+              </ul>
+            )}
+            {submitError && <p role="alert" className="text-sm text-destructive">{submitError}</p>}
             {students.map((student, index) => (
               <div key={student.id} className="grid gap-2 rounded-lg border border-border p-3 sm:grid-cols-[1fr_1fr_auto]">
                 <label className="space-y-1 text-xs font-medium">
                   Student name
                   <Input
                     value={student.name}
+                    disabled={isBusy}
                     onChange={(event) =>
                       setStudents((current) =>
                         current.map((item) =>
@@ -638,6 +928,7 @@ function CreateClassModal({
                         )
                       )
                     }
+                    onBlur={() => setStudentValidationErrors([])}
                     required
                     maxLength={120}
                   />
@@ -646,6 +937,7 @@ function CreateClassModal({
                   Enrollment number
                   <Input
                     value={student.enrollmentNo}
+                    disabled={isBusy}
                     onChange={(event) =>
                       setStudents((current) =>
                         current.map((item) =>
@@ -653,6 +945,7 @@ function CreateClassModal({
                         )
                       )
                     }
+                    onBlur={() => setStudentValidationErrors([])}
                     required
                     maxLength={120}
                   />
@@ -663,8 +956,12 @@ function CreateClassModal({
                   size="icon"
                   className="self-end text-destructive"
                   aria-label={`Remove student ${index + 1}`}
+                  disabled={isBusy}
                   onClick={() =>
-                    setStudents((current) => current.filter((item) => item.id !== student.id))
+                    {
+                      setStudents((current) => current.filter((item) => item.id !== student.id));
+                      setStudentValidationErrors([]);
+                    }
                   }
                 >
                   <Trash2 className="h-4 w-4" />
@@ -674,8 +971,10 @@ function CreateClassModal({
           </section>
 
           <footer className="flex justify-end gap-2 border-t border-border pt-4">
-            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save class'}</Button>
+            <Button type="button" variant="outline" onClick={onClose} disabled={isBusy}>Cancel</Button>
+            <Button type="submit" disabled={isBusy}>
+              {saving ? 'Saving…' : checkingEnrollments ? 'Checking enrollment numbers…' : 'Save class'}
+            </Button>
           </footer>
         </form>
       </section>

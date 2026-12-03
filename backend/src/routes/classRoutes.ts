@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   addStudentHandler,
+  checkEnrollmentNumbersHandler,
   createClassHandler,
   deleteClassHandler,
   getClassHandler,
@@ -15,6 +16,11 @@ import { requireTrustedOrigin } from '../middleware/requireTrustedOrigin';
 const router = Router();
 router.use(requireTrustedOrigin, requireDatabase, requireAuth);
 router.get('/', asyncHandler(listClassesHandler));
+router.post(
+  '/students/check-enrollments',
+  requireRole('SUPER_ADMIN'),
+  asyncHandler(checkEnrollmentNumbersHandler)
+);
 router.post('/', requireRole('SUPER_ADMIN'), asyncHandler(createClassHandler));
 router.get('/:classId', asyncHandler(getClassHandler));
 router.post('/:classId/students', requireRole('SUPER_ADMIN'), asyncHandler(addStudentHandler));

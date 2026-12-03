@@ -162,6 +162,19 @@ export async function getClassForUser(
   };
 }
 
+export async function findExistingStudentEnrollmentNumbers(enrollmentNumbers: string[]) {
+  const normalizedEnrollmentNumbers = Array.from(
+    new Set(enrollmentNumbers.map((enrollmentNo) => enrollmentNo.trim().toUpperCase()))
+  );
+  const students = await Student.find({
+    enrollmentNo: { $in: normalizedEnrollmentNumbers },
+    isActive: true,
+  })
+    .select('enrollmentNo')
+    .lean();
+  return students.map((student) => student.enrollmentNo);
+}
+
 export async function createClass(input: NewClassInput, createdBy: string) {
   const teacherIds = input.teacherIds.map((id) => new Types.ObjectId(id));
   const subjectIds = input.subjectIds.map((id) => new Types.ObjectId(id));
