@@ -534,15 +534,6 @@ export async function verifyStudentEnrollmentHandler(req: Request, res: Response
       input.data.enrollmentNo,
       trustedDeviceId
     );
-    if ('alreadyMarked' in result && result.alreadyMarked) {
-      res.json({
-        success: true,
-        alreadyMarked: true,
-        already_marked: true,
-        attendance: result.attendance,
-      });
-      return;
-    }
     res.json({
       success: true,
       student: result,
