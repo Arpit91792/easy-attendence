@@ -40,12 +40,22 @@ export function createApp() {
   app.use(express.urlencoded({ extended: true }));
   app.use(cookieParser());
 
+  app.get('/', (_req: Request, res: Response) => {
+    res.status(200).json({
+      success: true,
+      message: 'SmartAttend API is running',
+      status: 'healthy',
+    });
+  });
+
   app.get('/api/health', (_req: Request, res: Response) => {
+    const databaseConnected = mongoose.connection.readyState === 1;
     res.status(200).json({
       success: true,
       service: 'SmartAttend API',
+      status: databaseConnected ? 'healthy' : 'degraded',
       environment: env.NODE_ENV,
-      database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+      database: databaseConnected ? 'connected' : 'disconnected',
       timestamp: new Date().toISOString(),
     });
   });
