@@ -6,6 +6,7 @@ import {
   AttendanceWorkflowError,
   canReuseQrCodeUse,
   createQrCode,
+  createStudentMarkUrl,
   validateQrCode,
 } from '../src/services/attendanceSessionService';
 import {
@@ -174,6 +175,17 @@ test('QR codes from one session validate only against that session ID', () => {
     () => validateQrCode(sessionY, tokenHash, qrOne),
     (error) => error instanceof AttendanceWorkflowError && error.code === 'QR_CODE_INVALID'
   );
+});
+
+test('attendance QR base URLs use the dedicated student-mark route and session reference', () => {
+  const url = new URL(createStudentMarkUrl(
+    'https://easy-attendence-frontend.vercel.app',
+    sessionX,
+    'session-public-token'
+  ));
+  assert.equal(url.pathname, '/student-mark');
+  assert.equal(url.searchParams.get('sessionId'), sessionX);
+  assert.equal(url.searchParams.get('token'), 'session-public-token');
 });
 
 test('an expired QR code returns the stable QR_EXPIRED error code', () => {

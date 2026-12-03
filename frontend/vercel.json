@@ -5,6 +5,10 @@
       "destination": "https://easy-attendence.onrender.com/api/:path*"
     },
     {
+      "source": "/student-mark",
+      "destination": "/index.html"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

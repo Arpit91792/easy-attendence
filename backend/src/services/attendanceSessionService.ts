@@ -48,6 +48,22 @@ function tokenMatches(token: string, hash: string) {
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
+export function createStudentMarkUrl(
+  appOrigin: string,
+  sessionId: string,
+  publicToken: string
+) {
+  const url = new URL('/student-mark', appOrigin);
+  url.searchParams.set('sessionId', sessionId);
+  url.searchParams.set('token', publicToken);
+  return url.toString();
+}
+
+function studentMarkUrl(sessionId: string, publicToken: string) {
+  const appOrigin = env.CLIENT_ORIGIN.split(',')[0].trim();
+  return createStudentMarkUrl(appOrigin, sessionId, publicToken);
+}
+
 function signValue(value: string) {
   return createHmac('sha256', env.JWT_SECRET).update(value).digest('base64url');
 }
@@ -339,8 +355,7 @@ export async function createAttendanceSession(input: {
     status: 'ACTIVE',
     broadcasterStatus: 'PENDING',
   });
-  const appOrigin = env.CLIENT_ORIGIN.split(',')[0].trim().replace(/\/+$/, '');
-  const attendanceUrl = `${appOrigin}/attendance/${sessionId}?token=${encodeURIComponent(publicToken)}`;
+  const attendanceUrl = studentMarkUrl(sessionId, publicToken);
   return {
     sessionId: session.sessionId,
     classId: String(classRecord._id),
@@ -381,7 +396,7 @@ export async function getActiveSessionsForTeacher(teacherId: string) {
     expiresAt: session.expiresAt,
     lectureNumber: session.lectureNumber,
     broadcasterStatus: session.broadcasterStatus,
-    attendanceUrl: `${env.CLIENT_ORIGIN.split(',')[0].trim().replace(/\/+$/, '')}/attendance/${session.sessionId}?token=${encodeURIComponent(session.publicToken)}`,
+    attendanceUrl: studentMarkUrl(session.sessionId, session.publicToken),
   }));
 }
 
@@ -400,7 +415,7 @@ export async function getAttendanceQrCodes(sessionId: string, teacherId: string)
   const firstTimestamp = Math.floor(serverTime.getTime() / 1000) * 1000;
   return {
     serverTime: serverTime.toISOString(),
-    attendanceUrl: `${env.CLIENT_ORIGIN.split(',')[0].trim().replace(/\/+$/, '')}/attendance/${sessionId}?token=${encodeURIComponent(session.publicToken)}`,
+    attendanceUrl: studentMarkUrl(sessionId, session.publicToken),
     codes: Array.from({ length: QR_CODE_BATCH_SECONDS }, (_value, index) => {
       const timestamp = firstTimestamp + index * 1000;
       return {
@@ -1536,8 +1551,7 @@ export async function getTeacherAttendanceSession(sessionId: string, teacherId: 
     throw new AttendanceWorkflowError('You are not assigned to this attendance session.', 403, 'FORBIDDEN');
   }
   const report = await getAttendanceSessionReport(sessionId);
-  const appOrigin = env.CLIENT_ORIGIN.split(',')[0].trim().replace(/\/+$/, '');
-  const attendanceUrl = `${appOrigin}/attendance/${sessionId}?token=${encodeURIComponent(session.publicToken)}`;
+  const attendanceUrl = studentMarkUrl(sessionId, session.publicToken);
   return {
     ...report,
     attendanceUrl,

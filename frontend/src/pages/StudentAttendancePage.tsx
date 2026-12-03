@@ -94,6 +94,8 @@ function attendanceErrorData(error: unknown): AttendanceErrorData {
 function attendanceErrorMessage(error: unknown, fallback: string) {
   const { code } = attendanceErrorData(error);
   if (code === 'QR_EXPIRED') return 'This QR code has expired. Scan the current code shown by the teacher.';
+  if (code === 'QR_CODE_INVALID') return 'This QR code is invalid or has been modified. Scan the current code shown by the teacher.';
+  if (code === 'QR_CODE_ALREADY_USED') return 'This QR code has already been opened in another browser. Scan the current code shown by the teacher.';
   if (code === 'SESSION_CLOSED') return 'This attendance session has ended or closed.';
   if (code === 'DEVICE_IDENTITY_REQUIRED' || code === 'DEVICE_IDENTITY_MISMATCH') {
     return 'Your attendance browser identity is unavailable. Use the browser profile where you previously opened this link.';
@@ -101,8 +103,13 @@ function attendanceErrorMessage(error: unknown, fallback: string) {
   return errorMessage(error, fallback);
 }
 
-export function StudentAttendancePage() {
-  const { sessionId = '' } = useParams();
+interface StudentAttendancePageProps {
+  sessionIdOverride?: string;
+}
+
+export function StudentAttendancePage({ sessionIdOverride }: StudentAttendancePageProps = {}) {
+  const { sessionId: routeSessionId = '' } = useParams();
+  const sessionId = sessionIdOverride ?? routeSessionId;
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token') || '';
   const qrCode = searchParams.get('code') || '';
@@ -129,8 +136,8 @@ export function StudentAttendancePage() {
 
   useEffect(() => {
     let active = true;
-    if (!token || !qrCode) {
-      setError('Scan the current QR code shown on the teacher screen.');
+    if (!sessionId || !token || !qrCode) {
+      setError('A valid attendance QR is required. Scan the current QR code shown on the teacher screen.');
       setLoading(false);
       return;
     }
