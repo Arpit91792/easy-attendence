@@ -3,6 +3,7 @@ import { Server as SocketIOServer } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { createApp } from './app';
+import { clientOrigins } from './config/clientOrigins';
 import { connectDatabase } from './config/db';
 import { env } from './config/env';
 import { User } from './models/User';
@@ -33,12 +34,17 @@ async function bootstrap() {
   const io = new SocketIOServer(server, {
     path: '/api/socket.io',
     cors: {
-      origin: env.CLIENT_ORIGIN.split(',').map((origin) => origin.trim()),
+      origin: clientOrigins,
       credentials: true,
     },
   });
 
   io.use(async (socket, next) => {
+    const origin = socket.handshake.headers.origin ?? 'unknown';
+    const reject = (reason: string) => {
+      console.warn('[Socket] Authentication rejected', { origin, reason });
+      next(new Error(reason));
+    };
     const token = accessTokenFromCookieHeader(socket.handshake.headers.cookie);
     if (!token) {
       next();
@@ -47,7 +53,7 @@ async function bootstrap() {
     try {
       const payload = jwt.verify(token, env.JWT_SECRET);
       if (typeof payload === 'string' || typeof payload.sub !== 'string') {
-        next(new Error('Invalid authentication session.'));
+        reject('Invalid authentication session.');
         return;
       }
       if (payload.localAuth === true) {
@@ -57,7 +63,7 @@ async function bootstrap() {
           mongoose.connection.readyState === 1 ||
           !['SUPER_ADMIN', 'TEACHER'].includes(String(payload.role))
         ) {
-          next(new Error('Local authentication session is unavailable.'));
+          reject('Local authentication session is unavailable.');
           return;
         }
         socket.data.userId = payload.sub;
@@ -72,18 +78,46 @@ async function bootstrap() {
         role: { $in: ['SUPER_ADMIN', 'TEACHER'] },
       }).select('_id role');
       if (!user) {
-        next(new Error('Authentication session is unavailable.'));
+        reject('Authentication session is unavailable.');
         return;
       }
       socket.data.userId = String(user._id);
       socket.data.role = user.role;
       next();
     } catch (error) {
-      next(error instanceof Error ? error : new Error('Socket authentication failed.'));
+      console.warn('[Socket] Authentication failed', {
+        origin,
+        reason: error instanceof Error ? error.message : 'Unknown authentication error.',
+      });
+      next(new Error('Socket authentication failed.'));
     }
   });
 
+  io.engine.on('connection_error', (error) => {
+    const origin = error.req.headers.origin;
+    console.warn('[Socket] Engine connection error', {
+      code: error.code,
+      message: error.message,
+      origin: typeof origin === 'string' ? origin : 'unknown',
+    });
+  });
+
   io.on('connection', (socket) => {
+    console.info('[Socket] Client connected', {
+      socketId: socket.id,
+      origin: socket.handshake.headers.origin ?? 'unknown',
+      transport: socket.conn.transport.name,
+    });
+    socket.conn.on('upgrade', (transport) => {
+      console.info('[Socket] Transport upgraded', {
+        socketId: socket.id,
+        transport: transport.name,
+      });
+    });
+    socket.on('disconnect', (reason) => {
+      console.info('[Socket] Client disconnected', { socketId: socket.id, reason });
+    });
+
     socket.on(
       'session:join',
       async (

@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { api } from '@/lib/api';
+import { getSocketUrl } from '@/lib/socket';
 
 interface PublicSession {
   sessionId: string;
@@ -92,7 +93,7 @@ export function StudentAttendancePage() {
 
   useEffect(() => {
     if (!session) return;
-    const socket = io(import.meta.env.VITE_SOCKET_URL || window.location.origin, {
+    const socket = io(getSocketUrl(), {
       path: '/api/socket.io',
       withCredentials: true,
     });

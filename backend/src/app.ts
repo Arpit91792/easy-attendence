@@ -4,6 +4,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
+import { clientOrigins } from './config/clientOrigins';
 import { env } from './config/env';
 import authRoutes from './routes/authRoutes';
 import attendanceRoutes from './routes/attendanceRoutes';
@@ -17,7 +18,7 @@ export function createApp() {
   app.use(helmet());
   app.use(
     cors({
-      origin: env.CLIENT_ORIGIN.split(',').map((origin) => origin.trim()),
+      origin: clientOrigins,
       credentials: true,
     })
   );

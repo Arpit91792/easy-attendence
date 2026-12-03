@@ -26,6 +26,7 @@ import {
 import { Input } from '@/components/ui/Input';
 import { api } from '@/lib/api';
 import { InstitutionClass, InstitutionStudent, InstitutionSubject } from '@/lib/institutionalTypes';
+import { getSocketUrl } from '@/lib/socket';
 
 type StudentStatus = 'PRESENT' | 'ABSENT' | 'PENDING';
 type BluetoothStatus = 'PENDING' | 'BROADCASTING' | 'STOPPED' | 'UNAVAILABLE';
@@ -245,7 +246,7 @@ export function TeacherClassAttendancePage() {
   useEffect(() => {
     if (!session || session.status !== 'ACTIVE') return;
     let active = true;
-    const socket: Socket = io(import.meta.env.VITE_SOCKET_URL || window.location.origin, {
+    const socket: Socket = io(getSocketUrl(), {
       path: '/api/socket.io',
       withCredentials: true,
     });
