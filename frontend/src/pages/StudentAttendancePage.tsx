@@ -7,7 +7,11 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
-import { getAttendanceDeviceId } from '@/lib/attendanceDevice';
+import {
+  getAttendanceDeviceId,
+  getAttendanceStudentId,
+  rememberAttendanceStudent,
+} from '@/lib/attendanceDevice';
 import { api } from '@/lib/api';
 import { getSocketUrl } from '@/lib/socket';
 
@@ -30,10 +34,25 @@ interface VerifiedStudent {
   rollNumber: string;
 }
 
+interface AttendanceSummary {
+  status: 'PRESENT' | 'ABSENT';
+  markedAt?: string;
+}
+
+interface AttendanceErrorData {
+  code?: string;
+  attendance?: AttendanceSummary;
+}
+
 function errorMessage(error: unknown, fallback: string) {
   return axios.isAxiosError<{ message?: string }>(error)
     ? error.response?.data?.message || fallback
     : fallback;
+}
+
+function attendanceErrorData(error: unknown): AttendanceErrorData {
+  if (!axios.isAxiosError<AttendanceErrorData>(error)) return {};
+  return error.response?.data || {};
 }
 
 export function StudentAttendancePage() {
@@ -46,6 +65,8 @@ export function StudentAttendancePage() {
   const [enrollmentNo, setEnrollmentNo] = useState('');
   const [student, setStudent] = useState<VerifiedStudent | null>(null);
   const [markedStudent, setMarkedStudent] = useState<VerifiedStudent | null>(null);
+  const [alreadyMarked, setAlreadyMarked] = useState<AttendanceSummary | null>(null);
+  const [deviceRestricted, setDeviceRestricted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [verifyingEnrollment, setVerifyingEnrollment] = useState(false);
   const [marking, setMarking] = useState(false);
@@ -61,14 +82,27 @@ export function StudentAttendancePage() {
       setLoading(false);
       return;
     }
-    api.get<{ session: PublicSession; checkinProof: string }>(
+    const deviceId = getAttendanceDeviceId();
+    const studentId = getAttendanceStudentId(sessionId);
+    api.get<{
+      session: PublicSession;
+      checkinProof?: string;
+      alreadyMarked: boolean;
+      deviceAlreadyUsed: boolean;
+      attendance?: AttendanceSummary;
+    }>(
       `/attendance/sessions/${encodeURIComponent(sessionId)}/public`,
-      { params: { token, code: qrCode } }
+      { params: { token, code: qrCode, deviceId, studentId: studentId || undefined } }
     )
       .then(({ data }) => {
         if (active) {
           setSession(data.session);
-          setCheckinProof(data.checkinProof);
+          if (data.checkinProof) setCheckinProof(data.checkinProof);
+          if (data.alreadyMarked) {
+            setAlreadyMarked(data.attendance || { status: 'PRESENT' });
+          } else if (data.deviceAlreadyUsed) {
+            setDeviceRestricted(true);
+          }
         }
       })
       .catch((loadError) => {
@@ -124,14 +158,32 @@ export function StudentAttendancePage() {
     setVerifyingEnrollment(true);
     setStudent(null);
     try {
-      const response = await api.post<{ student: VerifiedStudent }>(
+      const response = await api.post<{
+        student?: VerifiedStudent;
+        alreadyMarked?: boolean;
+        attendance?: AttendanceSummary;
+      }>(
         `/attendance/sessions/${encodeURIComponent(sessionId)}/enrollment`,
         { token, checkinProof, enrollmentNo, deviceId: getAttendanceDeviceId() }
       );
+      if (response.data.alreadyMarked) {
+        setAlreadyMarked(response.data.attendance || { status: 'PRESENT' });
+        return;
+      }
+      if (!response.data.student) {
+        throw new Error('The server did not return a verified student.');
+      }
       setStudent(response.data.student);
       setStatusMessage('Enrollment verified. Continue to mark attendance.');
     } catch (verificationError) {
-      setError(errorMessage(verificationError, 'Unable to verify enrollment number.'));
+      const { code, attendance } = attendanceErrorData(verificationError);
+      if (code === 'ALREADY_MARKED') {
+        setAlreadyMarked(attendance || { status: 'PRESENT' });
+      } else if (code === 'DEVICE_ALREADY_USED') {
+        setDeviceRestricted(true);
+      } else {
+        setError(errorMessage(verificationError, 'Unable to verify enrollment number.'));
+      }
     } finally {
       setVerifyingEnrollment(false);
     }
@@ -152,17 +204,28 @@ export function StudentAttendancePage() {
     setMarking(true);
     try {
       setStatusMessage('Marking attendance…');
-      await api.post(`/attendance/sessions/${encodeURIComponent(sessionId)}/mark-link`, {
-        token,
-        checkinProof,
-        enrollmentNo: student.enrollmentNo,
-        deviceId: getAttendanceDeviceId(),
-      });
+      const response = await api.post<{ record: { studentId: string } }>(
+        `/attendance/sessions/${encodeURIComponent(sessionId)}/mark-link`,
+        {
+          token,
+          checkinProof,
+          enrollmentNo: student.enrollmentNo,
+          deviceId: getAttendanceDeviceId(),
+        }
+      );
+      rememberAttendanceStudent(sessionId, response.data.record.studentId);
       setMarkedStudent(student);
       setStatusMessage('Attendance marked using the current QR code.');
     } catch (markError) {
-      setError(errorMessage(markError, 'Unable to mark attendance.'));
-      setStatusMessage('Attendance was not marked.');
+      const { code, attendance } = attendanceErrorData(markError);
+      if (code === 'ALREADY_MARKED') {
+        setAlreadyMarked(attendance || { status: 'PRESENT' });
+      } else if (code === 'DEVICE_ALREADY_USED') {
+        setDeviceRestricted(true);
+      } else {
+        setError(errorMessage(markError, 'Unable to mark attendance.'));
+        setStatusMessage('Attendance was not marked.');
+      }
     } finally {
       setMarking(false);
     }
@@ -193,6 +256,43 @@ export function StudentAttendancePage() {
             <p><strong>Verification:</strong> Current QR code and enrollment number.</p>
             <p><strong>Date and time:</strong> {new Date().toLocaleString()}</p>
             <Badge variant="success">PRESENT</Badge>
+          </CardContent>
+        </Card>
+      </main>
+    );
+  }
+
+  if ((alreadyMarked || deviceRestricted) && session) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-background p-4">
+        <Card className="w-full max-w-lg">
+          <CardHeader className="text-center">
+            {alreadyMarked
+              ? <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-500" />
+              : <ShieldCheck className="mx-auto h-12 w-12 text-amber-500" />}
+            <CardTitle className="mt-3">
+              {alreadyMarked ? 'You are already marked!' : 'Attendance device restricted'}
+            </CardTitle>
+            <CardDescription>{session.collegeName}</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            <p>
+              {alreadyMarked
+                ? 'Your attendance has already been recorded on this device for this session.'
+                : 'This device has already been used to mark attendance for another student in this session.'}
+            </p>
+            {alreadyMarked && (
+              <div className="flex flex-wrap items-center gap-3">
+                <Badge variant={alreadyMarked.status === 'PRESENT' ? 'success' : 'secondary'}>
+                  {alreadyMarked.status}
+                </Badge>
+                {alreadyMarked.markedAt && (
+                  <p className="text-muted-foreground">
+                    Recorded: {new Date(alreadyMarked.markedAt).toLocaleString()}
+                  </p>
+                )}
+              </div>
+            )}
           </CardContent>
         </Card>
       </main>

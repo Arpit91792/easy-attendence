@@ -37,6 +37,7 @@ function respondWithWorkflowError(error: unknown, res: Response) {
     success: false,
     code: error.code,
     message: error.message,
+    ...error.details,
   });
   return true;
 }
@@ -393,18 +394,35 @@ export async function getPublicAttendanceSessionHandler(req: Request, res: Respo
   if (!sessionId) return;
   const token = z.string().min(32).max(256).safeParse(req.query.token);
   const qrCode = z.string().min(45).max(64).safeParse(req.query.code);
-  if (!token.success || !qrCode.success) {
+  const deviceId = z.string().uuid().safeParse(req.query.deviceId);
+  const studentId = z.string().regex(/^[0-9a-f]{24}$/i).optional().safeParse(req.query.studentId);
+  if (!token.success || !qrCode.success || !deviceId.success || !studentId.success) {
     res.status(400).json({ success: false, message: 'Scan the current attendance QR code.' });
     return;
   }
   try {
     res.setHeader('Cache-Control', 'no-store, private');
-    const session = await getPublicSession(sessionId, token.data, qrCode.data);
-    const { checkinProof, ...publicSession } = session;
+    const session = await getPublicSession(
+      sessionId,
+      token.data,
+      qrCode.data,
+      deviceId.data,
+      studentId.data
+    );
+    const {
+      checkinProof,
+      alreadyMarked,
+      deviceAlreadyUsed,
+      attendance,
+      ...publicSession
+    } = session;
     res.json({
       success: true,
       session: publicSession,
       checkinProof,
+      alreadyMarked,
+      deviceAlreadyUsed,
+      attendance,
     });
   } catch (error) {
     if (respondWithWorkflowError(error, res)) return;
@@ -426,15 +444,24 @@ export async function verifyStudentEnrollmentHandler(req: Request, res: Response
     return;
   }
   try {
+    const result = await verifyStudentForSession(
+      sessionId,
+      input.data.token,
+      input.data.checkinProof,
+      input.data.enrollmentNo,
+      input.data.deviceId
+    );
+    if ('alreadyMarked' in result && result.alreadyMarked) {
+      res.json({
+        success: true,
+        alreadyMarked: true,
+        attendance: result.attendance,
+      });
+      return;
+    }
     res.json({
       success: true,
-      student: await verifyStudentForSession(
-        sessionId,
-        input.data.token,
-        input.data.checkinProof,
-        input.data.enrollmentNo,
-        input.data.deviceId
-      ),
+      student: result,
     });
   } catch (error) {
     if (respondWithWorkflowError(error, res)) return;

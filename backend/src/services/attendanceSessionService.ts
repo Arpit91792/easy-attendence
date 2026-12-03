@@ -28,7 +28,8 @@ export class AttendanceWorkflowError extends Error {
   constructor(
     message: string,
     readonly statusCode: number,
-    readonly code: string
+    readonly code: string,
+    readonly details?: Record<string, unknown>
   ) {
     super(message);
     this.name = 'AttendanceWorkflowError';
@@ -54,7 +55,12 @@ function createQrCode(sessionId: string, publicTokenHash: string, timestamp: num
   return `${timestamp}.${signature}`;
 }
 
-function validateQrCode(sessionId: string, publicTokenHash: string, qrCode: string) {
+function validateQrCode(
+  sessionId: string,
+  publicTokenHash: string,
+  qrCode: string,
+  allowExpired = false
+) {
   const [timestampText, signature, extra] = qrCode.split('.');
   const timestamp = Number(timestampText);
   const nowMs = Date.now();
@@ -63,7 +69,7 @@ function validateQrCode(sessionId: string, publicTokenHash: string, qrCode: stri
     !Number.isSafeInteger(timestamp) ||
     !/^[A-Za-z0-9_-]{43}$/.test(signature || '') ||
     timestamp > nowMs + 1_000 ||
-    nowMs - timestamp > QR_CODE_MAX_AGE_MS
+    (!allowExpired && nowMs - timestamp > QR_CODE_MAX_AGE_MS)
   ) {
     throw new AttendanceWorkflowError(
       'This QR code has expired. Scan the current code on the teacher screen.',
@@ -431,9 +437,26 @@ export async function setBroadcasterStatus(
   return { sessionId, broadcasterStatus: status };
 }
 
-export async function getPublicSession(sessionId: string, publicToken: string, qrCode: string) {
+export async function getPublicSession(
+  sessionId: string,
+  publicToken: string,
+  qrCode: string,
+  deviceId: string,
+  studentIdHint?: string
+) {
   const session = await getActiveSession(sessionId, publicToken);
-  const timestamp = validateQrCode(sessionId, session.publicTokenHash, qrCode);
+  const timestamp = validateQrCode(sessionId, session.publicTokenHash, qrCode, true);
+  const existingDeviceRecord = await AttendanceRecord.findOne({
+    sessionId,
+    deviceId,
+  }).select('studentId status markedAt').lean();
+  const studentMatchesDevice = Boolean(
+    existingDeviceRecord &&
+    (!studentIdHint || existingDeviceRecord.studentId.equals(new Types.ObjectId(studentIdHint)))
+  );
+  if (!existingDeviceRecord) {
+    validateQrCode(sessionId, session.publicTokenHash, qrCode);
+  }
   const [classRecord, subject, teacher] = await Promise.all([
     AcademicClass.findById(session.classId).select('collegeName branch semester section').lean(),
     Subject.findById(session.subjectId).select('name code').lean(),
@@ -442,8 +465,32 @@ export async function getPublicSession(sessionId: string, publicToken: string, q
   if (!classRecord || !subject || !teacher) {
     throw new AttendanceWorkflowError('Session details are unavailable.', 404, 'SESSION_DETAILS_NOT_FOUND');
   }
+  if (existingDeviceRecord) {
+    return {
+      checkinProof: undefined,
+      alreadyMarked: studentMatchesDevice,
+      deviceAlreadyUsed: !studentMatchesDevice,
+      attendance: {
+        status: existingDeviceRecord.status,
+        markedAt: existingDeviceRecord.markedAt,
+      },
+      sessionId,
+      collegeName: classRecord.collegeName,
+      branch: classRecord.branch,
+      semester: classRecord.semester,
+      section: classRecord.section,
+      subjectName: subject.name,
+      teacherName: teacher.name,
+      startedAt: session.startedAt,
+      expiresAt: session.expiresAt,
+      broadcasterStatus: session.broadcasterStatus,
+    };
+  }
   await consumeQrCode(sessionId, timestamp);
   return {
+    alreadyMarked: false,
+    deviceAlreadyUsed: false,
+    attendance: undefined,
     checkinProof: createQrCheckinProof(sessionId),
     sessionId,
     collegeName: classRecord.collegeName,
@@ -471,23 +518,36 @@ export async function verifyStudentForSession(
   const existingDeviceRecord = await AttendanceRecord.findOne({
     sessionId,
     deviceId,
-  }).select('studentId').lean();
+  }).select('studentId status markedAt').lean();
   if (existingDeviceRecord) {
     const sameStudent = existingDeviceRecord.studentId.equals(student._id);
-    throw new AttendanceWorkflowError(
-      sameStudent
-        ? 'You have already marked your attendance for this session.'
-        : 'You already marked your attendance on this device. You cannot mark attendance for a friend.',
-      409,
-      sameStudent ? 'ALREADY_MARKED' : 'DEVICE_ALREADY_USED'
-    );
+    if (!sameStudent) {
+      throw new AttendanceWorkflowError(
+        'This device has already been used to mark attendance for another student in this session.',
+        409,
+        'DEVICE_ALREADY_USED'
+      );
+    }
+    return {
+      alreadyMarked: true as const,
+      attendance: {
+        status: existingDeviceRecord.status,
+        markedAt: existingDeviceRecord.markedAt,
+      },
+    };
   }
-  const existing = await AttendanceRecord.exists({
+  const existing = await AttendanceRecord.findOne({
     sessionId,
     studentId: student._id,
-  });
+  }).select('status markedAt').lean();
   if (existing) {
-    throw new AttendanceWorkflowError('Attendance has already been submitted for this session.', 409, 'ALREADY_MARKED');
+    return {
+      alreadyMarked: true as const,
+      attendance: {
+        status: existing.status,
+        markedAt: existing.markedAt,
+      },
+    };
   }
   return {
     studentId: String(student._id),
@@ -613,6 +673,42 @@ export async function markPresentWithLink(input: {
   const dbSession = await mongoose.startSession();
   try {
     await dbSession.withTransaction(async () => {
+      const existingStudentRecord = await AttendanceRecord.findOne({
+        sessionId: input.sessionId,
+        studentId: student._id,
+      })
+        .select('status markedAt')
+        .session(dbSession)
+        .lean();
+      if (existingStudentRecord) {
+        throw new AttendanceWorkflowError(
+          'Your attendance has already been recorded for this session.',
+          409,
+          'ALREADY_MARKED',
+          {
+            attendance: {
+              status: existingStudentRecord.status,
+              markedAt: existingStudentRecord.markedAt,
+            },
+          }
+        );
+      }
+
+      const existingDeviceRecord = await AttendanceRecord.findOne({
+        sessionId: input.sessionId,
+        deviceId: input.deviceId.trim(),
+      })
+        .select('studentId')
+        .session(dbSession)
+        .lean();
+      if (existingDeviceRecord && !existingDeviceRecord.studentId.equals(student._id)) {
+        throw new AttendanceWorkflowError(
+          'This device has already been used to mark attendance for another student in this session.',
+          409,
+          'DEVICE_ALREADY_USED'
+        );
+      }
+
       const currentSession = await AttendanceSession.findOneAndUpdate(
         {
           _id: session._id,
@@ -648,13 +744,30 @@ export async function markPresentWithLink(input: {
       }).select('studentId').lean();
       if (existingDeviceRecord && !existingDeviceRecord.studentId.equals(student._id)) {
         throw new AttendanceWorkflowError(
-          'You already marked your attendance on this device. You cannot mark attendance for a friend.',
+          'This device has already been used to mark attendance for another student in this session.',
           409,
           'DEVICE_ALREADY_USED'
         );
       }
+      const existingStudentRecord = await AttendanceRecord.findOne({
+        sessionId: input.sessionId,
+        studentId: student._id,
+      }).select('status markedAt').lean();
+      if (existingStudentRecord) {
+        throw new AttendanceWorkflowError(
+          'Your attendance has already been recorded for this session.',
+          409,
+          'ALREADY_MARKED',
+          {
+            attendance: {
+              status: existingStudentRecord.status,
+              markedAt: existingStudentRecord.markedAt,
+            },
+          }
+        );
+      }
       throw new AttendanceWorkflowError(
-        'You have already marked your attendance for this session.',
+        'Your attendance has already been recorded for this session.',
         409,
         'ALREADY_MARKED'
       );
