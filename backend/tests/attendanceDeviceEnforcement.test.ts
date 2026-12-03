@@ -107,6 +107,10 @@ test('concurrent submissions on one device accept only one student', async () =>
 test('the browser-bound signature rejects a substituted device ID', () => {
   const cookie = createAttendanceDeviceCookie(deviceA);
   assert.equal(readAttendanceDeviceCookie(cookie), deviceA);
+  assert.deepEqual(resolveAttendanceDeviceIdentity(undefined, cookie, false), {
+    success: true,
+    deviceId: deviceA,
+  });
   assert.deepEqual(resolveAttendanceDeviceIdentity(deviceB, cookie, false), {
     success: false,
     reason: 'DEVICE_ID_MISMATCH',
@@ -114,6 +118,15 @@ test('the browser-bound signature rejects a substituted device ID', () => {
   assert.deepEqual(resolveAttendanceDeviceIdentity(deviceA, undefined, false), {
     success: false,
     reason: 'DEVICE_ID_UNVERIFIED',
+  });
+  assert.deepEqual(resolveAttendanceDeviceIdentity(undefined, undefined, true), {
+    success: false,
+    reason: 'DEVICE_ID_UNVERIFIED',
+  });
+  assert.deepEqual(resolveAttendanceDeviceIdentity(deviceA, undefined, true), {
+    success: true,
+    deviceId: deviceA,
+    cookieValue: createAttendanceDeviceCookie(deviceA),
   });
 });
 

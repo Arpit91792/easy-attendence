@@ -40,31 +40,40 @@ export type AttendanceDeviceIdentityResult =
   | { success: false; reason: 'DEVICE_ID_UNVERIFIED' | 'DEVICE_ID_MISMATCH' };
 
 export function resolveAttendanceDeviceIdentity(
-  submittedDeviceId: string,
+  submittedDeviceId: string | undefined,
   cookieValue: string | undefined,
   allowInitialization: boolean
 ): AttendanceDeviceIdentityResult {
-  const normalizedDeviceId = submittedDeviceId.toLowerCase();
   const storedDeviceId = readAttendanceDeviceCookie(cookieValue);
 
-  if (!cookieValue) {
-    return allowInitialization
-      ? {
-          success: true,
-          deviceId: normalizedDeviceId,
-          cookieValue: createAttendanceDeviceCookie(normalizedDeviceId),
-        }
-      : { success: false, reason: 'DEVICE_ID_UNVERIFIED' };
+  if (cookieValue) {
+    if (!storedDeviceId) {
+      if (!allowInitialization || !submittedDeviceId) {
+        return { success: false, reason: 'DEVICE_ID_UNVERIFIED' };
+      }
+      const normalizedDeviceId = submittedDeviceId.toLowerCase();
+      return {
+        success: true,
+        deviceId: normalizedDeviceId,
+        cookieValue: createAttendanceDeviceCookie(normalizedDeviceId),
+      };
+    }
+    if (submittedDeviceId && storedDeviceId !== submittedDeviceId.toLowerCase()) {
+      return { success: false, reason: 'DEVICE_ID_MISMATCH' };
+    }
+    return { success: true, deviceId: storedDeviceId };
   }
 
-  if (!storedDeviceId) {
+  if (!allowInitialization || !submittedDeviceId) {
     return { success: false, reason: 'DEVICE_ID_UNVERIFIED' };
   }
-  if (storedDeviceId !== normalizedDeviceId) {
-    return { success: false, reason: 'DEVICE_ID_MISMATCH' };
-  }
 
-  return { success: true, deviceId: storedDeviceId };
+  const normalizedDeviceId = submittedDeviceId.toLowerCase();
+  return {
+    success: true,
+    deviceId: normalizedDeviceId,
+    cookieValue: createAttendanceDeviceCookie(normalizedDeviceId),
+  };
 }
 
 export function hashAttendanceDeviceId(deviceId: string) {

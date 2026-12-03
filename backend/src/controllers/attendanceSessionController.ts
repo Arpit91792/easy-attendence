@@ -42,7 +42,7 @@ function trustedAttendanceDeviceId(
   req: Request,
   res: Response,
   sessionId: string,
-  deviceId: string,
+  deviceId: string | undefined,
   initialize: boolean
 ) {
   const identity = resolveAttendanceDeviceIdentity(
@@ -53,7 +53,7 @@ function trustedAttendanceDeviceId(
   if (!identity.success) {
     console.info('[AttendanceDevice]', {
       sessionId,
-      deviceHash: hashAttendanceDeviceId(deviceId),
+      ...(deviceId ? { deviceHash: hashAttendanceDeviceId(deviceId) } : {}),
       existingRecord: 'not_checked',
       decision: identity.reason.toLowerCase(),
     });
@@ -67,9 +67,10 @@ function trustedAttendanceDeviceId(
     res.cookie(ATTENDANCE_DEVICE_COOKIE, identity.cookieValue, {
       httpOnly: true,
       secure: env.NODE_ENV === 'production',
-      sameSite: env.NODE_ENV === 'production' ? 'none' : 'lax',
+      sameSite: 'lax',
       path: '/api/attendance',
       maxAge: ATTENDANCE_DEVICE_COOKIE_MAX_AGE,
+      // Keep this host-only: Vercel proxies API calls on the frontend origin.
     });
   }
   if (identity.cookieValue) {
@@ -449,14 +450,21 @@ export async function getPublicAttendanceSessionHandler(req: Request, res: Respo
   if (!sessionId) return;
   const token = z.string().min(32).max(256).safeParse(req.query.token);
   const qrCode = z.string().min(45).max(64).safeParse(req.query.code);
-  const deviceId = z.string().uuid().safeParse(req.query.deviceId);
-  if (!token.success || !qrCode.success || !deviceId.success) {
+  const deviceId = z.string().uuid().optional().safeParse(req.query.deviceId);
+  const initializeIdentity = z.literal('true').optional().safeParse(req.query.initializeIdentity);
+  if (!token.success || !qrCode.success || !deviceId.success || !initializeIdentity.success) {
     res.status(400).json({ success: false, message: 'Scan the current attendance QR code.' });
     return;
   }
   try {
     res.setHeader('Cache-Control', 'no-store, private');
-    const trustedDeviceId = trustedAttendanceDeviceId(req, res, sessionId, deviceId.data, true);
+    const trustedDeviceId = trustedAttendanceDeviceId(
+      req,
+      res,
+      sessionId,
+      deviceId.data,
+      initializeIdentity.data === 'true'
+    );
     const session = await getPublicSession(
       sessionId,
       token.data,
@@ -473,6 +481,7 @@ export async function getPublicAttendanceSessionHandler(req: Request, res: Respo
     } = session;
     res.json({
       success: true,
+      deviceId: trustedDeviceId,
       session: publicSession,
       checkinProof,
       alreadyMarked,
