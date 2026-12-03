@@ -469,6 +469,7 @@ export async function getPublicSession(
     return {
       checkinProof: undefined,
       alreadyMarked: studentMatchesDevice,
+      already_marked: true,
       deviceAlreadyUsed: !studentMatchesDevice,
       attendance: {
         status: existingDeviceRecord.status,
@@ -489,6 +490,7 @@ export async function getPublicSession(
   await consumeQrCode(sessionId, timestamp);
   return {
     alreadyMarked: false,
+    already_marked: false,
     deviceAlreadyUsed: false,
     attendance: undefined,
     checkinProof: createQrCheckinProof(sessionId),

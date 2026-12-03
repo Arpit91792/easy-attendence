@@ -41,6 +41,7 @@ interface AttendanceSummary {
 
 interface AttendanceErrorData {
   code?: string;
+  already_marked?: boolean;
   attendance?: AttendanceSummary;
 }
 
@@ -88,6 +89,7 @@ export function StudentAttendancePage() {
       session: PublicSession;
       checkinProof?: string;
       alreadyMarked: boolean;
+      already_marked: boolean;
       deviceAlreadyUsed: boolean;
       attendance?: AttendanceSummary;
     }>(
@@ -98,10 +100,10 @@ export function StudentAttendancePage() {
         if (active) {
           setSession(data.session);
           if (data.checkinProof) setCheckinProof(data.checkinProof);
-          if (data.alreadyMarked) {
-            setAlreadyMarked(data.attendance || { status: 'PRESENT' });
-          } else if (data.deviceAlreadyUsed) {
+          if (data.deviceAlreadyUsed) {
             setDeviceRestricted(true);
+          } else if (data.alreadyMarked || data.already_marked) {
+            setAlreadyMarked(data.attendance || { status: 'PRESENT' });
           }
         }
       })
@@ -161,12 +163,13 @@ export function StudentAttendancePage() {
       const response = await api.post<{
         student?: VerifiedStudent;
         alreadyMarked?: boolean;
+        already_marked?: boolean;
         attendance?: AttendanceSummary;
       }>(
         `/attendance/sessions/${encodeURIComponent(sessionId)}/enrollment`,
         { token, checkinProof, enrollmentNo, deviceId: getAttendanceDeviceId() }
       );
-      if (response.data.alreadyMarked) {
+      if (response.data.alreadyMarked || response.data.already_marked) {
         setAlreadyMarked(response.data.attendance || { status: 'PRESENT' });
         return;
       }
@@ -176,11 +179,11 @@ export function StudentAttendancePage() {
       setStudent(response.data.student);
       setStatusMessage('Enrollment verified. Continue to mark attendance.');
     } catch (verificationError) {
-      const { code, attendance } = attendanceErrorData(verificationError);
-      if (code === 'ALREADY_MARKED') {
-        setAlreadyMarked(attendance || { status: 'PRESENT' });
-      } else if (code === 'DEVICE_ALREADY_USED') {
+      const { code, already_marked, attendance } = attendanceErrorData(verificationError);
+      if (code === 'DEVICE_ALREADY_USED') {
         setDeviceRestricted(true);
+      } else if (code === 'ALREADY_MARKED' || already_marked) {
+        setAlreadyMarked(attendance || { status: 'PRESENT' });
       } else {
         setError(errorMessage(verificationError, 'Unable to verify enrollment number.'));
       }
@@ -217,11 +220,11 @@ export function StudentAttendancePage() {
       setMarkedStudent(student);
       setStatusMessage('Attendance marked using the current QR code.');
     } catch (markError) {
-      const { code, attendance } = attendanceErrorData(markError);
-      if (code === 'ALREADY_MARKED') {
-        setAlreadyMarked(attendance || { status: 'PRESENT' });
-      } else if (code === 'DEVICE_ALREADY_USED') {
+      const { code, already_marked, attendance } = attendanceErrorData(markError);
+      if (code === 'DEVICE_ALREADY_USED') {
         setDeviceRestricted(true);
+      } else if (code === 'ALREADY_MARKED' || already_marked) {
+        setAlreadyMarked(attendance || { status: 'PRESENT' });
       } else {
         setError(errorMessage(markError, 'Unable to mark attendance.'));
         setStatusMessage('Attendance was not marked.');

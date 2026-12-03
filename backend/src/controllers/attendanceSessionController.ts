@@ -37,6 +37,9 @@ function respondWithWorkflowError(error: unknown, res: Response) {
     success: false,
     code: error.code,
     message: error.message,
+    ...(['ALREADY_MARKED', 'DEVICE_ALREADY_USED'].includes(error.code)
+      ? { already_marked: true }
+      : {}),
     ...error.details,
   });
   return true;
@@ -412,6 +415,7 @@ export async function getPublicAttendanceSessionHandler(req: Request, res: Respo
     const {
       checkinProof,
       alreadyMarked,
+      already_marked,
       deviceAlreadyUsed,
       attendance,
       ...publicSession
@@ -421,6 +425,7 @@ export async function getPublicAttendanceSessionHandler(req: Request, res: Respo
       session: publicSession,
       checkinProof,
       alreadyMarked,
+      already_marked,
       deviceAlreadyUsed,
       attendance,
     });
@@ -455,6 +460,7 @@ export async function verifyStudentEnrollmentHandler(req: Request, res: Response
       res.json({
         success: true,
         alreadyMarked: true,
+        already_marked: true,
         attendance: result.attendance,
       });
       return;
