@@ -462,11 +462,26 @@ export async function verifyStudentForSession(
   sessionId: string,
   publicToken: string,
   checkinProof: string,
-  enrollmentNo: string
+  enrollmentNo: string,
+  deviceId: string
 ) {
   const session = await getActiveSession(sessionId, publicToken);
   validateQrCheckinProof(sessionId, checkinProof);
   const student = await findEnrolledStudent(session.classId, enrollmentNo);
+  const existingDeviceRecord = await AttendanceRecord.findOne({
+    sessionId,
+    deviceId,
+  }).select('studentId').lean();
+  if (existingDeviceRecord) {
+    const sameStudent = existingDeviceRecord.studentId.equals(student._id);
+    throw new AttendanceWorkflowError(
+      sameStudent
+        ? 'You have already marked your attendance for this session.'
+        : 'You already marked your attendance on this device. You cannot mark attendance for a friend.',
+      409,
+      sameStudent ? 'ALREADY_MARKED' : 'DEVICE_ALREADY_USED'
+    );
+  }
   const existing = await AttendanceRecord.exists({
     sessionId,
     studentId: student._id,
@@ -589,6 +604,7 @@ export async function markPresentWithLink(input: {
   publicToken: string;
   checkinProof: string;
   enrollmentNo: string;
+  deviceId: string;
 }) {
   const session = await getActiveSession(input.sessionId, input.publicToken);
   validateQrCheckinProof(input.sessionId, input.checkinProof);
@@ -612,6 +628,7 @@ export async function markPresentWithLink(input: {
           {
             sessionId: input.sessionId,
             studentId: student._id,
+            deviceId: input.deviceId.trim(),
             rollNumber: student.rollNumber,
             enrollmentNo: student.enrollmentNo,
             studentName: student.name,
@@ -625,10 +642,21 @@ export async function markPresentWithLink(input: {
     });
   } catch (error) {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) {
+      const existingDeviceRecord = await AttendanceRecord.findOne({
+        sessionId: input.sessionId,
+        deviceId: input.deviceId.trim(),
+      }).select('studentId').lean();
+      if (existingDeviceRecord && !existingDeviceRecord.studentId.equals(student._id)) {
+        throw new AttendanceWorkflowError(
+          'You already marked your attendance on this device. You cannot mark attendance for a friend.',
+          409,
+          'DEVICE_ALREADY_USED'
+        );
+      }
       throw new AttendanceWorkflowError(
-        'Attendance has already been submitted for this session.',
+        'You have already marked your attendance for this session.',
         409,
-        'DUPLICATE_SUBMISSION'
+        'ALREADY_MARKED'
       );
     }
     throw error;

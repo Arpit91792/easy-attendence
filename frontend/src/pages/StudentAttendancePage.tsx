@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
+import { getAttendanceDeviceId } from '@/lib/attendanceDevice';
 import { api } from '@/lib/api';
 import { getSocketUrl } from '@/lib/socket';
 
@@ -125,7 +126,7 @@ export function StudentAttendancePage() {
     try {
       const response = await api.post<{ student: VerifiedStudent }>(
         `/attendance/sessions/${encodeURIComponent(sessionId)}/enrollment`,
-        { token, checkinProof, enrollmentNo }
+        { token, checkinProof, enrollmentNo, deviceId: getAttendanceDeviceId() }
       );
       setStudent(response.data.student);
       setStatusMessage('Enrollment verified. Continue to mark attendance.');
@@ -155,6 +156,7 @@ export function StudentAttendancePage() {
         token,
         checkinProof,
         enrollmentNo: student.enrollmentNo,
+        deviceId: getAttendanceDeviceId(),
       });
       setMarkedStudent(student);
       setStatusMessage('Attendance marked using the current QR code.');

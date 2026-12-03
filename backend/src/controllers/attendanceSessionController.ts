@@ -419,6 +419,7 @@ export async function verifyStudentEnrollmentHandler(req: Request, res: Response
     token: z.string().min(32).max(256),
     checkinProof: z.string().min(45).max(128),
     enrollmentNo: z.string().trim().min(1).max(120),
+    deviceId: z.string().uuid(),
   }).safeParse(req.body);
   if (!input.success) {
     res.status(400).json({ success: false, message: 'Enter a valid enrollment number.' });
@@ -431,7 +432,8 @@ export async function verifyStudentEnrollmentHandler(req: Request, res: Response
         sessionId,
         input.data.token,
         input.data.checkinProof,
-        input.data.enrollmentNo
+        input.data.enrollmentNo,
+        input.data.deviceId
       ),
     });
   } catch (error) {
@@ -482,6 +484,7 @@ export async function markPresentWithLinkHandler(req: Request, res: Response) {
     token: z.string().min(32).max(256),
     checkinProof: z.string().min(45).max(128),
     enrollmentNo: z.string().trim().min(1).max(120),
+    deviceId: z.string().uuid(),
   }).safeParse(req.body);
   if (!input.success) {
     res.status(400).json({ success: false, message: 'Scan the current attendance QR and enter a valid enrollment number.' });
@@ -493,6 +496,7 @@ export async function markPresentWithLinkHandler(req: Request, res: Response) {
       publicToken: input.data.token,
       checkinProof: input.data.checkinProof,
       enrollmentNo: input.data.enrollmentNo,
+      deviceId: input.data.deviceId,
     });
     const io = req.app.get('io') as SocketIOServer | undefined;
     io?.to(`session:${sessionId}:teachers`).emit('attendance:update', record);
