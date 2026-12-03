@@ -10,6 +10,8 @@ import { Enrollment } from '../models/Enrollment';
 import { Student } from '../models/Student';
 import { Subject, SubjectFields } from '../models/Subject';
 import { User, UserFields } from '../models/User';
+import { classifyAttendanceConflict } from './attendanceConflict';
+import { hashAttendanceDeviceId } from './attendanceDeviceIdentity';
 
 type PopulatedClass = Pick<
   AcademicClassFields,
@@ -449,6 +451,12 @@ export async function getPublicSession(
     sessionId,
     deviceId,
   }).select('studentId status markedAt').lean();
+  console.info('[AttendanceDevice]', {
+    sessionId,
+    deviceHash: hashAttendanceDeviceId(deviceId),
+    existingRecord: Boolean(existingDeviceRecord),
+    decision: existingDeviceRecord ? 'blocked_existing_record' : 'eligible',
+  });
   if (!existingDeviceRecord) {
     validateQrCode(sessionId, session.publicTokenHash, qrCode);
   }
@@ -517,14 +525,34 @@ export async function verifyStudentForSession(
     deviceId,
   }).select('studentId status markedAt').lean();
   if (existingDeviceRecord) {
-    const sameStudent = existingDeviceRecord.studentId.equals(student._id);
-    if (!sameStudent) {
+    const conflict = classifyAttendanceConflict(
+      null,
+      {
+        studentId: String(existingDeviceRecord.studentId),
+        status: existingDeviceRecord.status,
+        markedAt: existingDeviceRecord.markedAt,
+      },
+      String(student._id)
+    );
+    if (conflict?.kind === 'DEVICE_ALREADY_USED') {
+      console.info('[AttendanceDevice]', {
+        sessionId,
+        deviceHash: hashAttendanceDeviceId(deviceId),
+        existingRecord: true,
+        decision: 'rejected_different_student',
+      });
       throw new AttendanceWorkflowError(
         'This device has already been used to mark attendance for this session.',
         409,
         'DEVICE_ALREADY_USED'
       );
     }
+    console.info('[AttendanceDevice]', {
+      sessionId,
+      deviceHash: hashAttendanceDeviceId(deviceId),
+      existingRecord: true,
+      decision: 'already_marked_same_student',
+    });
     return {
       alreadyMarked: true as const,
       attendance: {
@@ -538,6 +566,12 @@ export async function verifyStudentForSession(
     studentId: student._id,
   }).select('status markedAt').lean();
   if (existing) {
+    console.info('[AttendanceDevice]', {
+      sessionId,
+      deviceHash: hashAttendanceDeviceId(deviceId),
+      existingRecord: true,
+      decision: 'already_marked_student',
+    });
     return {
       alreadyMarked: true as const,
       attendance: {
@@ -546,6 +580,12 @@ export async function verifyStudentForSession(
       },
     };
   }
+  console.info('[AttendanceDevice]', {
+    sessionId,
+    deviceHash: hashAttendanceDeviceId(deviceId),
+    existingRecord: false,
+    decision: 'eligible',
+  });
   return {
     studentId: String(student._id),
     name: student.name,
@@ -605,6 +645,12 @@ export async function markPresentWithBluetooth(input: {
         .session(dbSession)
         .lean();
       if (existingStudentRecord) {
+        console.info('[AttendanceDevice]', {
+          sessionId: input.sessionId,
+          deviceHash: hashAttendanceDeviceId(input.deviceId),
+          existingRecord: true,
+          decision: 'already_marked_student',
+        });
         throw new AttendanceWorkflowError(
           'Your attendance has already been recorded for this session.',
           409,
@@ -625,7 +671,23 @@ export async function markPresentWithBluetooth(input: {
         .select('studentId')
         .session(dbSession)
         .lean();
-      if (existingDeviceRecord && !existingDeviceRecord.studentId.equals(student._id)) {
+      const deviceConflict = classifyAttendanceConflict(
+        null,
+        existingDeviceRecord
+          ? {
+              studentId: String(existingDeviceRecord.studentId),
+              status: existingDeviceRecord.status,
+            }
+          : null,
+        String(student._id)
+      );
+      if (deviceConflict?.kind === 'DEVICE_ALREADY_USED') {
+        console.info('[AttendanceDevice]', {
+          sessionId: input.sessionId,
+          deviceHash: hashAttendanceDeviceId(input.deviceId),
+          existingRecord: true,
+          decision: 'rejected_different_student',
+        });
         throw new AttendanceWorkflowError(
           'This device has already been used to mark attendance for this session.',
           409,
@@ -668,17 +730,36 @@ export async function markPresentWithBluetooth(input: {
         sessionId: input.sessionId,
         deviceId: input.deviceId.trim(),
       }).select('studentId').lean();
-      if (existingDeviceRecord && !existingDeviceRecord.studentId.equals(student._id)) {
+      const existingStudentRecord = await AttendanceRecord.findOne({
+        sessionId: input.sessionId,
+        studentId: student._id,
+      }).select('status markedAt').lean();
+      const conflict = classifyAttendanceConflict(
+        existingStudentRecord
+          ? {
+              studentId: String(student._id),
+              status: existingStudentRecord.status,
+              markedAt: existingStudentRecord.markedAt,
+            }
+          : null,
+        existingDeviceRecord
+          ? { studentId: String(existingDeviceRecord.studentId) }
+          : null,
+        String(student._id)
+      );
+      if (conflict?.kind === 'DEVICE_ALREADY_USED') {
+        console.info('[AttendanceDevice]', {
+          sessionId: input.sessionId,
+          deviceHash: hashAttendanceDeviceId(input.deviceId),
+          existingRecord: true,
+          decision: 'rejected_duplicate_key_device',
+        });
         throw new AttendanceWorkflowError(
           'This device has already been used to mark attendance for this session.',
           409,
           'DEVICE_ALREADY_USED'
         );
       }
-      const existingStudentRecord = await AttendanceRecord.findOne({
-        sessionId: input.sessionId,
-        studentId: student._id,
-      }).select('status markedAt').lean();
       throw new AttendanceWorkflowError(
         'Your attendance has already been recorded for this session.',
         409,
@@ -698,6 +779,12 @@ export async function markPresentWithBluetooth(input: {
     await dbSession.endSession();
   }
   if (!recordId) throw new Error('Attendance record was not created.');
+  console.info('[AttendanceDevice]', {
+    sessionId: input.sessionId,
+    deviceHash: hashAttendanceDeviceId(input.deviceId),
+    existingRecord: false,
+    decision: 'accepted',
+  });
   return {
     id: String(recordId),
     studentId: String(student._id),
@@ -737,6 +824,12 @@ export async function markPresentWithLink(input: {
         .session(dbSession)
         .lean();
       if (existingStudentRecord) {
+        console.info('[AttendanceDevice]', {
+          sessionId: input.sessionId,
+          deviceHash: hashAttendanceDeviceId(input.deviceId),
+          existingRecord: true,
+          decision: 'already_marked_student',
+        });
         throw new AttendanceWorkflowError(
           'Your attendance has already been recorded for this session.',
           409,
@@ -757,7 +850,23 @@ export async function markPresentWithLink(input: {
         .select('studentId')
         .session(dbSession)
         .lean();
-      if (existingDeviceRecord && !existingDeviceRecord.studentId.equals(student._id)) {
+      const deviceConflict = classifyAttendanceConflict(
+        null,
+        existingDeviceRecord
+          ? {
+              studentId: String(existingDeviceRecord.studentId),
+              status: existingDeviceRecord.status,
+            }
+          : null,
+        String(student._id)
+      );
+      if (deviceConflict?.kind === 'DEVICE_ALREADY_USED') {
+        console.info('[AttendanceDevice]', {
+          sessionId: input.sessionId,
+          deviceHash: hashAttendanceDeviceId(input.deviceId),
+          existingRecord: true,
+          decision: 'rejected_different_student',
+        });
         throw new AttendanceWorkflowError(
           'This device has already been used to mark attendance for this session.',
           409,
@@ -798,27 +907,49 @@ export async function markPresentWithLink(input: {
         sessionId: input.sessionId,
         deviceId: input.deviceId.trim(),
       }).select('studentId').lean();
-      if (existingDeviceRecord && !existingDeviceRecord.studentId.equals(student._id)) {
+      const existingStudentRecord = await AttendanceRecord.findOne({
+        sessionId: input.sessionId,
+        studentId: student._id,
+      }).select('status markedAt').lean();
+      const conflict = classifyAttendanceConflict(
+        existingStudentRecord
+          ? {
+              studentId: String(student._id),
+              status: existingStudentRecord.status,
+              markedAt: existingStudentRecord.markedAt,
+            }
+          : null,
+        existingDeviceRecord
+          ? { studentId: String(existingDeviceRecord.studentId) }
+          : null,
+        String(student._id)
+      );
+      if (conflict?.kind === 'DEVICE_ALREADY_USED') {
+        console.info('[AttendanceDevice]', {
+          sessionId: input.sessionId,
+          deviceHash: hashAttendanceDeviceId(input.deviceId),
+          existingRecord: true,
+          decision: 'rejected_duplicate_key_device',
+        });
         throw new AttendanceWorkflowError(
           'This device has already been used to mark attendance for this session.',
           409,
           'DEVICE_ALREADY_USED'
         );
       }
-      const existingStudentRecord = await AttendanceRecord.findOne({
-        sessionId: input.sessionId,
-        studentId: student._id,
-      }).select('status markedAt').lean();
-      if (existingStudentRecord) {
+      if (conflict?.kind === 'ALREADY_MARKED') {
+        console.info('[AttendanceDevice]', {
+          sessionId: input.sessionId,
+          deviceHash: hashAttendanceDeviceId(input.deviceId),
+          existingRecord: true,
+          decision: 'already_marked_student_after_duplicate_key',
+        });
         throw new AttendanceWorkflowError(
           'Your attendance has already been recorded for this session.',
           409,
           'ALREADY_MARKED',
           {
-            attendance: {
-              status: existingStudentRecord.status,
-              markedAt: existingStudentRecord.markedAt,
-            },
+            attendance: conflict.attendance,
           }
         );
       }
@@ -833,6 +964,12 @@ export async function markPresentWithLink(input: {
     await dbSession.endSession();
   }
   if (!recordId) throw new Error('Attendance record was not created.');
+  console.info('[AttendanceDevice]', {
+    sessionId: input.sessionId,
+    deviceHash: hashAttendanceDeviceId(input.deviceId),
+    existingRecord: false,
+    decision: 'accepted',
+  });
   return {
     id: String(recordId),
     studentId: String(student._id),

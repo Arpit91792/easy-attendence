@@ -30,6 +30,58 @@ import {
   updateTeacherAttendanceRecord,
   verifyStudentForSession,
 } from '../services/attendanceSessionService';
+import {
+  ATTENDANCE_DEVICE_COOKIE,
+  ATTENDANCE_DEVICE_COOKIE_MAX_AGE,
+  hashAttendanceDeviceId,
+  resolveAttendanceDeviceIdentity,
+} from '../services/attendanceDeviceIdentity';
+import { env } from '../config/env';
+
+function trustedAttendanceDeviceId(
+  req: Request,
+  res: Response,
+  sessionId: string,
+  deviceId: string,
+  initialize: boolean
+) {
+  const identity = resolveAttendanceDeviceIdentity(
+    deviceId,
+    req.cookies?.[ATTENDANCE_DEVICE_COOKIE],
+    initialize
+  );
+  if (!identity.success) {
+    console.info('[AttendanceDevice]', {
+      sessionId,
+      deviceHash: hashAttendanceDeviceId(deviceId),
+      existingRecord: 'not_checked',
+      decision: identity.reason.toLowerCase(),
+    });
+    throw new AttendanceWorkflowError(
+      'This browser attendance identity could not be verified. Reopen the link in the same browser profile.',
+      409,
+      identity.reason
+    );
+  }
+  if (identity.cookieValue) {
+    res.cookie(ATTENDANCE_DEVICE_COOKIE, identity.cookieValue, {
+      httpOnly: true,
+      secure: env.NODE_ENV === 'production',
+      sameSite: env.NODE_ENV === 'production' ? 'none' : 'lax',
+      path: '/api/attendance',
+      maxAge: ATTENDANCE_DEVICE_COOKIE_MAX_AGE,
+    });
+  }
+  if (identity.cookieValue) {
+    console.info('[AttendanceDevice]', {
+      sessionId,
+      deviceHash: hashAttendanceDeviceId(identity.deviceId),
+      existingRecord: 'not_checked',
+      decision: 'browser_identity_bound',
+    });
+  }
+  return identity.deviceId;
+}
 
 function respondWithWorkflowError(error: unknown, res: Response) {
   if (!(error instanceof AttendanceWorkflowError)) return false;
@@ -404,11 +456,12 @@ export async function getPublicAttendanceSessionHandler(req: Request, res: Respo
   }
   try {
     res.setHeader('Cache-Control', 'no-store, private');
+    const trustedDeviceId = trustedAttendanceDeviceId(req, res, sessionId, deviceId.data, true);
     const session = await getPublicSession(
       sessionId,
       token.data,
       qrCode.data,
-      deviceId.data
+      trustedDeviceId
     );
     const {
       checkinProof,
@@ -447,12 +500,13 @@ export async function verifyStudentEnrollmentHandler(req: Request, res: Response
     return;
   }
   try {
+    const trustedDeviceId = trustedAttendanceDeviceId(req, res, sessionId, input.data.deviceId, false);
     const result = await verifyStudentForSession(
       sessionId,
       input.data.token,
       input.data.checkinProof,
       input.data.enrollmentNo,
-      input.data.deviceId
+      trustedDeviceId
     );
     if ('alreadyMarked' in result && result.alreadyMarked) {
       res.json({
@@ -488,11 +542,12 @@ export async function markPresentWithBluetoothHandler(req: Request, res: Respons
     return;
   }
   try {
+    const trustedDeviceId = trustedAttendanceDeviceId(req, res, sessionId, input.data.deviceId, false);
     const record = await markPresentWithBluetooth({
       sessionId,
       publicToken: input.data.token,
       enrollmentNo: input.data.enrollmentNo,
-      deviceId: input.data.deviceId,
+      deviceId: trustedDeviceId,
       blePayloadBase64: input.data.blePayloadBase64,
       rssi: input.data.rssi,
     });
@@ -522,12 +577,13 @@ export async function markPresentWithLinkHandler(req: Request, res: Response) {
     return;
   }
   try {
+    const trustedDeviceId = trustedAttendanceDeviceId(req, res, sessionId, input.data.deviceId, false);
     const record = await markPresentWithLink({
       sessionId,
       publicToken: input.data.token,
       checkinProof: input.data.checkinProof,
       enrollmentNo: input.data.enrollmentNo,
-      deviceId: input.data.deviceId,
+      deviceId: trustedDeviceId,
     });
     const io = req.app.get('io') as SocketIOServer | undefined;
     io?.to(`session:${sessionId}:teachers`).emit('attendance:update', record);

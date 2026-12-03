@@ -8,6 +8,7 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/attendanceDeviceEnforcement.test.ts",
     "create-admin": "tsx src/scripts/createAdmin.ts"
   },
   "dependencies": {

@@ -111,6 +111,26 @@ export async function connectDatabase(): Promise<boolean> {
       StudentDevice.createIndexes(),
       Subject.createIndexes(),
     ]);
+    const attendanceIndexes = await AttendanceRecord.listIndexes();
+    const deviceIndexVerified = attendanceIndexes.some(
+      (index) =>
+        index.unique === true &&
+        index.key.sessionId === 1 &&
+        index.key.deviceId === 1 &&
+        Object.keys(index.key).length === 2 &&
+        index.partialFilterExpression?.deviceId?.$type === 'string'
+    );
+    const studentIndexVerified = attendanceIndexes.some(
+      (index) =>
+        index.unique === true &&
+        index.key.sessionId === 1 &&
+        index.key.studentId === 1 &&
+        Object.keys(index.key).length === 2
+    );
+    if (!deviceIndexVerified || !studentIndexVerified) {
+      throw new Error('MongoDB attendance uniqueness indexes are missing or misconfigured.');
+    }
+    console.log('[DB] Attendance uniqueness indexes verified');
     console.log('[DB] Connected to MongoDB');
     return true;
   } catch (error) {
