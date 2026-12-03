@@ -6,7 +6,7 @@ export interface AttendanceConflictRecord {
 
 export type AttendanceConflict =
   | {
-      kind: 'ALREADY_MARKED';
+      kind: 'STUDENT_ALREADY_MARKED';
       attendance: { status: 'PRESENT' | 'ABSENT'; markedAt?: Date };
     }
   | { kind: 'DEVICE_ALREADY_USED' };
@@ -18,7 +18,7 @@ export function classifyAttendanceConflict(
 ): AttendanceConflict | null {
   if (existingStudentRecord) {
     return {
-      kind: 'ALREADY_MARKED',
+      kind: 'STUDENT_ALREADY_MARKED',
       attendance: {
         status: existingStudentRecord.status || 'PRESENT',
         markedAt: existingStudentRecord.markedAt,
@@ -32,7 +32,7 @@ export function classifyAttendanceConflict(
   }
 
   return {
-    kind: 'ALREADY_MARKED',
+    kind: 'STUDENT_ALREADY_MARKED',
     attendance: {
       status: existingDeviceRecord.status || 'PRESENT',
       markedAt: existingDeviceRecord.markedAt,

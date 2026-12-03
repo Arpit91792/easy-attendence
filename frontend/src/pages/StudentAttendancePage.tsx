@@ -9,8 +9,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/Input';
 import {
   createAttendanceDeviceId,
-  getStoredAttendanceDeviceId,
-  hasAttendanceDeviceIdentityHistory,
+  getAttendanceDeviceStorageState,
+  isSecureAttendanceContext,
   storeAttendanceDeviceId,
 } from '@/lib/attendanceDevice';
 import { api } from '@/lib/api';
@@ -46,6 +46,9 @@ interface AttendanceErrorData {
   attendance?: AttendanceSummary;
 }
 
+const IDENTITY_STORAGE_UNAVAILABLE_MESSAGE =
+  'Brave cannot save a persistent attendance identity. Enable website storage for this site and reopen the QR in the same Brave profile. Attendance is disabled until the identity can be stored.';
+
 interface PublicSessionResponse {
   session: PublicSession;
   deviceId: string;
@@ -77,9 +80,10 @@ function requestPublicAttendanceSession(
 }
 
 function errorMessage(error: unknown, fallback: string) {
-  return axios.isAxiosError<{ message?: string }>(error)
-    ? error.response?.data?.message || fallback
-    : fallback;
+  if (axios.isAxiosError<{ message?: string }>(error)) {
+    return error.response?.data?.message || fallback;
+  }
+  return error instanceof Error ? error.message : fallback;
 }
 
 function attendanceErrorData(error: unknown): AttendanceErrorData {
@@ -104,6 +108,7 @@ export function StudentAttendancePage() {
   const qrCode = searchParams.get('code') || '';
   const [session, setSession] = useState<PublicSession | null>(null);
   const [deviceId, setDeviceId] = useState<string | null>(null);
+  const [identityStorageUnavailable, setIdentityStorageUnavailable] = useState(false);
   const [identityNeedsSetup, setIdentityNeedsSetup] = useState(false);
   const [identityPreviouslyInitialized, setIdentityPreviouslyInitialized] = useState(false);
   const [settingUpIdentity, setSettingUpIdentity] = useState(false);
@@ -129,50 +134,90 @@ export function StudentAttendancePage() {
       setLoading(false);
       return;
     }
-    const storedDeviceId = getStoredAttendanceDeviceId();
-    setIdentityPreviouslyInitialized(
-      hasAttendanceDeviceIdentityHistory() || Boolean(storedDeviceId)
-    );
-    const publicSessionRequest = requestPublicAttendanceSession(
-      sessionId,
-      token,
-      qrCode,
-      storedDeviceId || undefined
-    ).catch(
-      (loadError: unknown) => {
-        const { code } = attendanceErrorData(loadError);
-        if (code === 'DEVICE_IDENTITY_MISMATCH' && storedDeviceId) {
-          return requestPublicAttendanceSession(sessionId, token, qrCode);
+    const loadPublicSession = async () => {
+      try {
+        if (!isSecureAttendanceContext()) {
+          setError('Attendance identity requires a secure HTTPS connection. Reopen the official attendance link over HTTPS.');
+          return;
         }
-        throw loadError;
-      }
-    );
-    publicSessionRequest
-      .then(({ data }) => {
-        if (active) {
-          storeAttendanceDeviceId(data.deviceId);
-          setDeviceId(data.deviceId);
-          setSession(data.session);
-          if (data.checkinProof) setCheckinProof(data.checkinProof);
-          if (data.deviceAlreadyUsed) {
-            setDeviceHasAttendanceRecord(true);
-          } else if (data.alreadyMarked || data.already_marked) {
-            setAlreadyMarked(data.attendance || { status: 'PRESENT' });
+        const storage = getAttendanceDeviceStorageState();
+        if (!storage.available) {
+          console.info('[AttendanceIdentity] persistent storage unavailable');
+          if (active) setIdentityStorageUnavailable(true);
+          return;
+        }
+
+        setIdentityPreviouslyInitialized(
+          storage.previouslyInitialized || Boolean(storage.deviceId)
+        );
+        let currentDeviceId = storage.deviceId;
+        let initializeIdentity = Boolean(currentDeviceId);
+        if (currentDeviceId) {
+          console.info('[AttendanceIdentity] loaded identity from persistent storage');
+        } else if (!storage.previouslyInitialized) {
+          try {
+            currentDeviceId = createAttendanceDeviceId();
+          } catch (identityError) {
+            if (active) setError(errorMessage(identityError, IDENTITY_STORAGE_UNAVAILABLE_MESSAGE));
+            return;
           }
+          if (!storeAttendanceDeviceId(currentDeviceId)) {
+            console.info('[AttendanceIdentity] generated identity could not be persisted');
+            if (active) setIdentityStorageUnavailable(true);
+            return;
+          }
+          console.info('[AttendanceIdentity] generated and persisted a new browser identity');
+          setIdentityPreviouslyInitialized(true);
+          initializeIdentity = true;
+        } else {
+          console.info('[AttendanceIdentity] saved identity missing; replacement was not generated');
         }
-      })
-      .catch((loadError) => {
+
+        console.info('[AttendanceIdentity] public session request sent', {
+          deviceIdIncluded: Boolean(currentDeviceId),
+        });
+        const response = await requestPublicAttendanceSession(
+          sessionId,
+          token,
+          qrCode,
+          currentDeviceId || undefined,
+          initializeIdentity
+        ).catch((loadError: unknown) => {
+          const { code } = attendanceErrorData(loadError);
+          if (code === 'DEVICE_IDENTITY_MISMATCH' && currentDeviceId) {
+            console.info('[AttendanceIdentity] recovering the server-bound browser identity');
+            return requestPublicAttendanceSession(sessionId, token, qrCode);
+          }
+          throw loadError;
+        });
+        if (!active) return;
+        if (!storeAttendanceDeviceId(response.data.deviceId)) {
+          console.info('[AttendanceIdentity] server identity could not be persisted');
+          setIdentityStorageUnavailable(true);
+          return;
+        }
+        setDeviceId(response.data.deviceId);
+        setSession(response.data.session);
+        if (response.data.checkinProof) setCheckinProof(response.data.checkinProof);
+        if (response.data.deviceAlreadyUsed) {
+          setDeviceHasAttendanceRecord(true);
+        } else if (response.data.alreadyMarked || response.data.already_marked) {
+          setAlreadyMarked(response.data.attendance || { status: 'PRESENT' });
+        }
+      } catch (loadError) {
         if (!active) return;
         const { code } = attendanceErrorData(loadError);
         if (code === 'DEVICE_IDENTITY_MISMATCH' || code === 'DEVICE_IDENTITY_REQUIRED') {
+          setIdentityPreviouslyInitialized(true);
           setIdentityNeedsSetup(true);
           return;
         }
         setError(attendanceErrorMessage(loadError, 'This attendance session is unavailable.'));
-      })
-      .finally(() => {
+      } finally {
         if (active) setLoading(false);
-      });
+      }
+    };
+    void loadPublicSession();
     return () => {
       active = false;
     };
@@ -186,8 +231,31 @@ export function StudentAttendancePage() {
     setSettingUpIdentity(true);
     setError('');
     try {
-      const newDeviceId = getStoredAttendanceDeviceId() || createAttendanceDeviceId();
-      storeAttendanceDeviceId(newDeviceId);
+      if (!isSecureAttendanceContext()) {
+        setError('Attendance identity requires a secure HTTPS connection. Reopen the official attendance link over HTTPS.');
+        return;
+      }
+      const storage = getAttendanceDeviceStorageState();
+      if (!storage.available) {
+        setIdentityStorageUnavailable(true);
+        setError(IDENTITY_STORAGE_UNAVAILABLE_MESSAGE);
+        return;
+      }
+      if ((identityPreviouslyInitialized || storage.previouslyInitialized) && !storage.deviceId) {
+        setIdentityNeedsSetup(true);
+        setError('The previous browser identity is missing. Reopen this link in the Brave profile where it was first opened; a replacement will not be generated.');
+        return;
+      }
+      const newDeviceId = storage.deviceId || createAttendanceDeviceId();
+      if (!storage.deviceId) {
+        console.info('[AttendanceIdentity] generated a browser identity after explicit setup');
+      }
+      if (!storeAttendanceDeviceId(newDeviceId)) {
+        setIdentityStorageUnavailable(true);
+        setError(IDENTITY_STORAGE_UNAVAILABLE_MESSAGE);
+        return;
+      }
+      console.info('[AttendanceIdentity] public session request sent', { deviceIdIncluded: true });
       const response = await requestPublicAttendanceSession(
         sessionId,
         token,
@@ -201,7 +269,11 @@ export function StudentAttendancePage() {
         }
         throw setupError;
       });
-      storeAttendanceDeviceId(response.data.deviceId);
+      if (!storeAttendanceDeviceId(response.data.deviceId)) {
+        setIdentityStorageUnavailable(true);
+        setError(IDENTITY_STORAGE_UNAVAILABLE_MESSAGE);
+        return;
+      }
       setDeviceId(response.data.deviceId);
       setSession(response.data.session);
       if (response.data.checkinProof) setCheckinProof(response.data.checkinProof);
@@ -211,6 +283,7 @@ export function StudentAttendancePage() {
         setAlreadyMarked(response.data.attendance || { status: 'PRESENT' });
       }
       setIdentityNeedsSetup(false);
+      setIdentityStorageUnavailable(false);
     } catch (setupError) {
       const { code } = attendanceErrorData(setupError);
       if (code === 'DEVICE_IDENTITY_MISMATCH' || code === 'DEVICE_IDENTITY_REQUIRED') {
@@ -258,17 +331,40 @@ export function StudentAttendancePage() {
     };
   }, [session, sessionId, student, token]);
 
+  const getPersistentDeviceId = () => {
+    if (!isSecureAttendanceContext()) {
+      setError('Attendance identity requires a secure HTTPS connection. Reopen the official attendance link over HTTPS.');
+      return null;
+    }
+    const storage = getAttendanceDeviceStorageState();
+    if (!storage.available) {
+      console.info('[AttendanceIdentity] persistent storage unavailable before request');
+      setIdentityStorageUnavailable(true);
+      setError(IDENTITY_STORAGE_UNAVAILABLE_MESSAGE);
+      return null;
+    }
+    if (!deviceId || storage.deviceId !== deviceId) {
+      console.info('[AttendanceIdentity] saved identity missing or changed; request blocked');
+      setIdentityPreviouslyInitialized(true);
+      setIdentityNeedsSetup(true);
+      setError('The saved browser identity is missing or changed. Reopen this link in the Brave profile where it was first opened; a replacement will not be generated.');
+      return null;
+    }
+    return storage.deviceId;
+  };
+
   const verifyEnrollment = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError('');
     setStatusMessage('');
-    if (!deviceId) {
-      setError('Your attendance identity is unavailable. Reopen the link in the same browser profile.');
-      return;
-    }
+    const persistentDeviceId = getPersistentDeviceId();
+    if (!persistentDeviceId) return;
     setVerifyingEnrollment(true);
     setStudent(null);
     try {
+      console.info('[AttendanceIdentity] enrollment verification request sent', {
+        deviceIdIncluded: true,
+      });
       const response = await api.post<{
         student?: VerifiedStudent;
         alreadyMarked?: boolean;
@@ -276,7 +372,7 @@ export function StudentAttendancePage() {
         attendance?: AttendanceSummary;
       }>(
         `/attendance/sessions/${encodeURIComponent(sessionId)}/enrollment`,
-        { token, checkinProof, enrollmentNo, deviceId }
+        { token, checkinProof, enrollmentNo, deviceId: persistentDeviceId }
       );
       if (response.data.alreadyMarked || response.data.already_marked) {
         setAlreadyMarked(response.data.attendance || { status: 'PRESENT' });
@@ -291,7 +387,7 @@ export function StudentAttendancePage() {
       const { code, already_marked, attendance } = attendanceErrorData(verificationError);
       if (code === 'DEVICE_ALREADY_USED') {
         setDeviceRestricted(true);
-      } else if (code === 'ALREADY_MARKED' || already_marked) {
+      } else if (code === 'STUDENT_ALREADY_MARKED' || code === 'ALREADY_MARKED' || already_marked) {
         setAlreadyMarked(attendance || { status: 'PRESENT' });
       } else {
         setError(attendanceErrorMessage(verificationError, 'Unable to verify enrollment number.'));
@@ -312,21 +408,22 @@ export function StudentAttendancePage() {
       setError('Verify your enrollment number before marking attendance.');
       return;
     }
-    if (!deviceId) {
-      setError('Your attendance identity is unavailable. Reopen the link in the same browser profile.');
-      return;
-    }
+    const persistentDeviceId = getPersistentDeviceId();
+    if (!persistentDeviceId) return;
 
     setMarking(true);
     try {
       setStatusMessage('Marking attendance…');
+      console.info('[AttendanceIdentity] attendance submission request sent', {
+        deviceIdIncluded: true,
+      });
       await api.post(
         `/attendance/sessions/${encodeURIComponent(sessionId)}/mark-link`,
         {
           token,
           checkinProof,
           enrollmentNo: student.enrollmentNo,
-          deviceId,
+          deviceId: persistentDeviceId,
         }
       );
       setMarkedStudent(student);
@@ -335,7 +432,7 @@ export function StudentAttendancePage() {
       const { code, already_marked, attendance } = attendanceErrorData(markError);
       if (code === 'DEVICE_ALREADY_USED') {
         setDeviceRestricted(true);
-      } else if (code === 'ALREADY_MARKED' || already_marked) {
+      } else if (code === 'STUDENT_ALREADY_MARKED' || code === 'ALREADY_MARKED' || already_marked) {
         setAlreadyMarked(attendance || { status: 'PRESENT' });
       } else {
         setError(attendanceErrorMessage(markError, 'Unable to mark attendance.'));
@@ -350,6 +447,23 @@ export function StudentAttendancePage() {
     return (
       <main className="flex min-h-screen items-center justify-center bg-background p-4">
         <p className="text-sm text-muted-foreground">Loading attendance session…</p>
+      </main>
+    );
+  }
+
+  if (identityStorageUnavailable) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-background p-4">
+        <Card className="w-full max-w-lg">
+          <CardHeader>
+            <CardTitle>Attendance identity storage unavailable</CardTitle>
+            <CardDescription>Attendance is blocked to prevent a new identity being silently created.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            <p role="alert" className="text-destructive">{error || IDENTITY_STORAGE_UNAVAILABLE_MESSAGE}</p>
+            <p>Enable persistent website storage for the official HTTPS site in Brave, leave Private Browsing if enabled, and reopen the QR using the same Brave profile.</p>
+          </CardContent>
+        </Card>
       </main>
     );
   }
@@ -419,28 +533,36 @@ export function StudentAttendancePage() {
       <main className="flex min-h-screen items-center justify-center bg-background p-4">
         <Card className="w-full max-w-lg">
           <CardHeader>
-            <CardTitle>Attendance identity unavailable</CardTitle>
+            <CardTitle>
+              {identityPreviouslyInitialized
+                ? 'Previous attendance identity unavailable'
+                : 'Attendance identity unavailable'}
+            </CardTitle>
             <CardDescription>
               {identityPreviouslyInitialized
-                ? 'This browser previously had an attendance identity, but it is not available now.'
+                ? 'This browser previously had an attendance identity, but it cannot be safely restored from current browser storage.'
                 : 'This browser does not have a saved attendance identity yet.'}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4 text-sm">
             <p>
-              Cookies and local storage are isolated by browser. If you previously opened this link in Chrome, reopen it there. SmartAttend cannot determine whether two browsers are the same physical phone.
+              Native Camera may open this link in a different browser profile. Reopen it in the same Brave profile where the attendance identity was created. Brave and Safari do not share cookies or local storage.
             </p>
             <p>
-              If attendance was already marked in another browser on this phone, do not continue here; return to that browser. Continuing creates a separate browser identity, so it cannot enforce a physical-phone limit across browsers. The backend still prevents this identity or the same student from marking twice in this session.
+              {identityPreviouslyInitialized
+                ? 'No replacement identity will be generated. Reopen this link in the same Brave profile with its original site data. Brave and Safari do not share browser identity.'
+                : 'A separate browser profile has a separate identity. SmartAttend cannot determine whether two browser profiles belong to the same physical phone.'}
             </p>
             {error && <p role="alert" className="text-destructive">{error}</p>}
-            <Button
-              className="w-full"
-              onClick={() => void useThisBrowserForAttendance()}
-              disabled={settingUpIdentity}
-            >
-              {settingUpIdentity ? 'Setting up this browser…' : 'Use this browser as a separate identity'}
-            </Button>
+            {!identityPreviouslyInitialized && (
+              <Button
+                className="w-full"
+                onClick={() => void useThisBrowserForAttendance()}
+                disabled={settingUpIdentity}
+              >
+                {settingUpIdentity ? 'Setting up this browser…' : 'Use this browser as a separate identity'}
+              </Button>
+            )}
           </CardContent>
         </Card>
       </main>

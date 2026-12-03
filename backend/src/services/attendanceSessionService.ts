@@ -563,13 +563,17 @@ export async function verifyStudentForSession(
       existingRecord: true,
       decision: 'already_marked_same_student',
     });
-    return {
-      alreadyMarked: true as const,
-      attendance: {
-        status: existingDeviceRecord.status,
-        markedAt: existingDeviceRecord.markedAt,
-      },
-    };
+    throw new AttendanceWorkflowError(
+      'Your attendance has already been recorded for this session.',
+      409,
+      'STUDENT_ALREADY_MARKED',
+      {
+        attendance: {
+          status: existingDeviceRecord.status,
+          markedAt: existingDeviceRecord.markedAt,
+        },
+      }
+    );
   }
   const existing = await AttendanceRecord.findOne({
     sessionId,
@@ -582,13 +586,17 @@ export async function verifyStudentForSession(
       existingRecord: true,
       decision: 'already_marked_student',
     });
-    return {
-      alreadyMarked: true as const,
-      attendance: {
-        status: existing.status,
-        markedAt: existing.markedAt,
-      },
-    };
+    throw new AttendanceWorkflowError(
+      'Your attendance has already been recorded for this session.',
+      409,
+      'STUDENT_ALREADY_MARKED',
+      {
+        attendance: {
+          status: existing.status,
+          markedAt: existing.markedAt,
+        },
+      }
+    );
   }
   console.info('[AttendanceDevice]', {
     sessionId,
@@ -664,7 +672,7 @@ export async function markPresentWithBluetooth(input: {
         throw new AttendanceWorkflowError(
           'Your attendance has already been recorded for this session.',
           409,
-          'ALREADY_MARKED',
+          'STUDENT_ALREADY_MARKED',
           {
             attendance: {
               status: existingStudentRecord.status,
@@ -773,7 +781,7 @@ export async function markPresentWithBluetooth(input: {
       throw new AttendanceWorkflowError(
         'Your attendance has already been recorded for this session.',
         409,
-        'ALREADY_MARKED',
+        'STUDENT_ALREADY_MARKED',
         existingStudentRecord
           ? {
               attendance: {
@@ -843,7 +851,7 @@ export async function markPresentWithLink(input: {
         throw new AttendanceWorkflowError(
           'Your attendance has already been recorded for this session.',
           409,
-          'ALREADY_MARKED',
+          'STUDENT_ALREADY_MARKED',
           {
             attendance: {
               status: existingStudentRecord.status,
@@ -947,7 +955,7 @@ export async function markPresentWithLink(input: {
           'DEVICE_ALREADY_USED'
         );
       }
-      if (conflict?.kind === 'ALREADY_MARKED') {
+      if (conflict?.kind === 'STUDENT_ALREADY_MARKED') {
         console.info('[AttendanceDevice]', {
           sessionId: input.sessionId,
           deviceHash: hashAttendanceDeviceId(input.deviceId),
@@ -957,7 +965,7 @@ export async function markPresentWithLink(input: {
         throw new AttendanceWorkflowError(
           'Your attendance has already been recorded for this session.',
           409,
-          'ALREADY_MARKED',
+          'STUDENT_ALREADY_MARKED',
           {
             attendance: conflict.attendance,
           }
@@ -966,7 +974,7 @@ export async function markPresentWithLink(input: {
       throw new AttendanceWorkflowError(
         'Your attendance has already been recorded for this session.',
         409,
-        'ALREADY_MARKED'
+        'STUDENT_ALREADY_MARKED'
       );
     }
     throw error;

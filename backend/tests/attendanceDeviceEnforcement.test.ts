@@ -71,7 +71,7 @@ async function submit(
       store.findDevice(sessionId, deviceId),
       studentId
     );
-    return duplicateConflict?.kind ?? 'ALREADY_MARKED';
+    return duplicateConflict?.kind ?? 'STUDENT_ALREADY_MARKED';
   }
 }
 
@@ -90,7 +90,7 @@ test('different devices may mark different students in the same session', async 
 test('the same student cannot mark twice in the same session', async () => {
   const store = new UniqueAttendanceStore();
   assert.equal(await submit(store, sessionX, deviceA, student1), 'ACCEPTED');
-  assert.equal(await submit(store, sessionX, deviceB, student1), 'ALREADY_MARKED');
+  assert.equal(await submit(store, sessionX, deviceB, student1), 'STUDENT_ALREADY_MARKED');
 });
 
 test('a device may mark attendance in a different session', async () => {
@@ -125,13 +125,6 @@ test('a missing or substituted browser identity requires explicit recovery', () 
     success: false,
     reason: 'DEVICE_IDENTITY_MISMATCH',
   });
-
-  test('reopening a QR is allowed only for the browser identity that consumed it', () => {
-    const originalDeviceHash = 'hash-a';
-    assert.equal(canReuseQrCodeUse(originalDeviceHash, originalDeviceHash), true);
-    assert.equal(canReuseQrCodeUse(originalDeviceHash, 'hash-b'), false);
-    assert.equal(canReuseQrCodeUse(undefined, originalDeviceHash), false);
-  });
   assert.deepEqual(resolveAttendanceDeviceIdentity(deviceA, undefined, false), {
     success: false,
     reason: 'DEVICE_IDENTITY_REQUIRED',
@@ -145,6 +138,13 @@ test('a missing or substituted browser identity requires explicit recovery', () 
     deviceId: deviceA,
     cookieValue: createAttendanceDeviceCookie(deviceA),
   });
+});
+
+test('reopening a QR is allowed only for the browser identity that consumed it', () => {
+  const originalDeviceHash = 'hash-a';
+  assert.equal(canReuseQrCodeUse(originalDeviceHash, originalDeviceHash), true);
+  assert.equal(canReuseQrCodeUse(originalDeviceHash, 'hash-b'), false);
+  assert.equal(canReuseQrCodeUse(undefined, originalDeviceHash), false);
 });
 
 test('the attendance schema declares both required compound unique indexes', () => {

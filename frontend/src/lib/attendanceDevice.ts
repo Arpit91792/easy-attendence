@@ -1,25 +1,49 @@
 const ATTENDANCE_DEVICE_ID_KEY = 'smartattend_attendance_device_id';
 const ATTENDANCE_DEVICE_INITIALIZED_KEY = 'smartattend_attendance_device_initialized';
+const STORAGE_PROBE_KEY = 'smartattend_attendance_storage_probe';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export function getStoredAttendanceDeviceId() {
-  try {
-    const storedId = window.localStorage.getItem(ATTENDANCE_DEVICE_ID_KEY);
-    return storedId && UUID_PATTERN.test(storedId) ? storedId : null;
-  } catch {
-    return null;
-  }
+export interface AttendanceDeviceStorageState {
+  available: boolean;
+  deviceId: string | null;
+  previouslyInitialized: boolean;
 }
 
-export function hasAttendanceDeviceIdentityHistory() {
+export function isSecureAttendanceContext() {
+  return window.isSecureContext;
+}
+
+export function getAttendanceDeviceStorageState(): AttendanceDeviceStorageState {
   try {
-    return window.localStorage.getItem(ATTENDANCE_DEVICE_INITIALIZED_KEY) === 'true';
+    const storage = window.localStorage;
+    const previousProbe = storage.getItem(STORAGE_PROBE_KEY);
+    storage.setItem(STORAGE_PROBE_KEY, 'available');
+    const writable = storage.getItem(STORAGE_PROBE_KEY) === 'available';
+    if (previousProbe === null) {
+      storage.removeItem(STORAGE_PROBE_KEY);
+    } else {
+      storage.setItem(STORAGE_PROBE_KEY, previousProbe);
+    }
+    if (!writable) {
+      return { available: false, deviceId: null, previouslyInitialized: false };
+    }
+
+    const storedId = storage.getItem(ATTENDANCE_DEVICE_ID_KEY);
+    return {
+      available: true,
+      deviceId: storedId && UUID_PATTERN.test(storedId) ? storedId : null,
+      previouslyInitialized:
+        storage.getItem(ATTENDANCE_DEVICE_INITIALIZED_KEY) === 'true',
+    };
   } catch {
-    return false;
+    return { available: false, deviceId: null, previouslyInitialized: false };
   }
 }
 
 export function createAttendanceDeviceId() {
+  if (!isSecureAttendanceContext()) {
+    throw new Error('Attendance identity requires a secure HTTPS connection. Reopen the official attendance link over HTTPS.');
+  }
   const cryptoApi = window.crypto;
   if (typeof cryptoApi?.randomUUID === 'function') return cryptoApi.randomUUID();
   if (typeof cryptoApi?.getRandomValues !== 'function') {
@@ -38,9 +62,13 @@ export function storeAttendanceDeviceId(deviceId: string) {
     throw new Error('The server returned an invalid attendance device identity.');
   }
   try {
-    window.localStorage.setItem(ATTENDANCE_DEVICE_ID_KEY, deviceId);
-    window.localStorage.setItem(ATTENDANCE_DEVICE_INITIALIZED_KEY, 'true');
-    return true;
+    const storage = window.localStorage;
+    storage.setItem(ATTENDANCE_DEVICE_ID_KEY, deviceId);
+    storage.setItem(ATTENDANCE_DEVICE_INITIALIZED_KEY, 'true');
+    return (
+      storage.getItem(ATTENDANCE_DEVICE_ID_KEY) === deviceId &&
+      storage.getItem(ATTENDANCE_DEVICE_INITIALIZED_KEY) === 'true'
+    );
   } catch {
     return false;
   }

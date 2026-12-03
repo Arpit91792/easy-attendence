@@ -90,7 +90,7 @@ function respondWithWorkflowError(error: unknown, res: Response) {
     success: false,
     code: error.code,
     message: error.message,
-    ...(['ALREADY_MARKED', 'DEVICE_ALREADY_USED'].includes(error.code)
+    ...(['STUDENT_ALREADY_MARKED', 'DEVICE_ALREADY_USED'].includes(error.code)
       ? { already_marked: true }
       : {}),
     ...error.details,
