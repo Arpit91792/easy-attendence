@@ -169,7 +169,8 @@ export function TeacherClassAttendancePage() {
       }
       const url = new URL(attendanceUrl);
       url.searchParams.set('code', code);
-      setQrUrl(url.toString());
+      const nextQrUrl = url.toString();
+      setQrUrl((current) => current === nextQrUrl ? current : nextQrUrl);
     };
 
     const refreshCodes = async () => {
@@ -188,14 +189,18 @@ export function TeacherClassAttendancePage() {
         updateQrUrl();
       } catch (qrError) {
         if (!active) return;
-        setQrUrl('');
-        setError(requestError(qrError, 'Unable to refresh the attendance QR code.'));
+        if (attendanceUrl && codes.size > 0) {
+          setNotice('The current QR code is still rotating while refresh retries.');
+        } else {
+          setQrUrl('');
+          setError(requestError(qrError, 'Unable to prepare the attendance QR code.'));
+        }
       }
     };
 
     void refreshCodes();
     const updateId = window.setInterval(updateQrUrl, 200);
-    const refreshId = window.setInterval(() => void refreshCodes(), 1_000);
+    const refreshId = window.setInterval(() => void refreshCodes(), 10_000);
     return () => {
       active = false;
       window.clearInterval(updateId);
@@ -296,7 +301,7 @@ export function TeacherClassAttendancePage() {
       void loadSession(session.sessionId).catch((loadError) => {
         if (active) setError(requestError(loadError, 'Unable to refresh attendance status.'));
       });
-    }, 5000);
+    }, 15_000);
     return () => {
       active = false;
       window.clearInterval(refreshId);
