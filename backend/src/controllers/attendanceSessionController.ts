@@ -398,8 +398,7 @@ export async function getPublicAttendanceSessionHandler(req: Request, res: Respo
   const token = z.string().min(32).max(256).safeParse(req.query.token);
   const qrCode = z.string().min(45).max(64).safeParse(req.query.code);
   const deviceId = z.string().uuid().safeParse(req.query.deviceId);
-  const studentId = z.string().regex(/^[0-9a-f]{24}$/i).optional().safeParse(req.query.studentId);
-  if (!token.success || !qrCode.success || !deviceId.success || !studentId.success) {
+  if (!token.success || !qrCode.success || !deviceId.success) {
     res.status(400).json({ success: false, message: 'Scan the current attendance QR code.' });
     return;
   }
@@ -409,8 +408,7 @@ export async function getPublicAttendanceSessionHandler(req: Request, res: Respo
       sessionId,
       token.data,
       qrCode.data,
-      deviceId.data,
-      studentId.data
+      deviceId.data
     );
     const {
       checkinProof,

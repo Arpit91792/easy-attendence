@@ -441,8 +441,7 @@ export async function getPublicSession(
   sessionId: string,
   publicToken: string,
   qrCode: string,
-  deviceId: string,
-  studentIdHint?: string
+  deviceId: string
 ) {
   const session = await getActiveSession(sessionId, publicToken);
   const timestamp = validateQrCode(sessionId, session.publicTokenHash, qrCode, true);
@@ -450,10 +449,6 @@ export async function getPublicSession(
     sessionId,
     deviceId,
   }).select('studentId status markedAt').lean();
-  const studentMatchesDevice = Boolean(
-    existingDeviceRecord &&
-    (!studentIdHint || existingDeviceRecord.studentId.equals(new Types.ObjectId(studentIdHint)))
-  );
   if (!existingDeviceRecord) {
     validateQrCode(sessionId, session.publicTokenHash, qrCode);
   }
@@ -468,9 +463,9 @@ export async function getPublicSession(
   if (existingDeviceRecord) {
     return {
       checkinProof: undefined,
-      alreadyMarked: studentMatchesDevice,
+      alreadyMarked: false,
       already_marked: true,
-      deviceAlreadyUsed: !studentMatchesDevice,
+      deviceAlreadyUsed: true,
       attendance: {
         status: existingDeviceRecord.status,
         markedAt: existingDeviceRecord.markedAt,
@@ -525,7 +520,7 @@ export async function verifyStudentForSession(
     const sameStudent = existingDeviceRecord.studentId.equals(student._id);
     if (!sameStudent) {
       throw new AttendanceWorkflowError(
-        'This device has already been used to mark attendance for another student in this session.',
+        'This device has already been used to mark attendance for this session.',
         409,
         'DEVICE_ALREADY_USED'
       );
@@ -632,7 +627,7 @@ export async function markPresentWithBluetooth(input: {
         .lean();
       if (existingDeviceRecord && !existingDeviceRecord.studentId.equals(student._id)) {
         throw new AttendanceWorkflowError(
-          'This device has already been used to mark attendance for another student in this session.',
+          'This device has already been used to mark attendance for this session.',
           409,
           'DEVICE_ALREADY_USED'
         );
@@ -675,7 +670,7 @@ export async function markPresentWithBluetooth(input: {
       }).select('studentId').lean();
       if (existingDeviceRecord && !existingDeviceRecord.studentId.equals(student._id)) {
         throw new AttendanceWorkflowError(
-          'This device has already been used to mark attendance for another student in this session.',
+          'This device has already been used to mark attendance for this session.',
           409,
           'DEVICE_ALREADY_USED'
         );
@@ -764,7 +759,7 @@ export async function markPresentWithLink(input: {
         .lean();
       if (existingDeviceRecord && !existingDeviceRecord.studentId.equals(student._id)) {
         throw new AttendanceWorkflowError(
-          'This device has already been used to mark attendance for another student in this session.',
+          'This device has already been used to mark attendance for this session.',
           409,
           'DEVICE_ALREADY_USED'
         );
@@ -805,7 +800,7 @@ export async function markPresentWithLink(input: {
       }).select('studentId').lean();
       if (existingDeviceRecord && !existingDeviceRecord.studentId.equals(student._id)) {
         throw new AttendanceWorkflowError(
-          'This device has already been used to mark attendance for another student in this session.',
+          'This device has already been used to mark attendance for this session.',
           409,
           'DEVICE_ALREADY_USED'
         );

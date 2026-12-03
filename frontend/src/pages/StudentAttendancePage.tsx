@@ -7,11 +7,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
-import {
-  getAttendanceDeviceId,
-  getAttendanceStudentId,
-  rememberAttendanceStudent,
-} from '@/lib/attendanceDevice';
+import { getAttendanceDeviceId } from '@/lib/attendanceDevice';
 import { api } from '@/lib/api';
 import { getSocketUrl } from '@/lib/socket';
 
@@ -84,7 +80,6 @@ export function StudentAttendancePage() {
       return;
     }
     const deviceId = getAttendanceDeviceId();
-    const studentId = getAttendanceStudentId(sessionId);
     api.get<{
       session: PublicSession;
       checkinProof?: string;
@@ -94,7 +89,7 @@ export function StudentAttendancePage() {
       attendance?: AttendanceSummary;
     }>(
       `/attendance/sessions/${encodeURIComponent(sessionId)}/public`,
-      { params: { token, code: qrCode, deviceId, studentId: studentId || undefined } }
+      { params: { token, code: qrCode, deviceId } }
     )
       .then(({ data }) => {
         if (active) {
@@ -207,7 +202,7 @@ export function StudentAttendancePage() {
     setMarking(true);
     try {
       setStatusMessage('Marking attendance…');
-      const response = await api.post<{ record: { studentId: string } }>(
+      await api.post(
         `/attendance/sessions/${encodeURIComponent(sessionId)}/mark-link`,
         {
           token,
@@ -216,7 +211,6 @@ export function StudentAttendancePage() {
           deviceId: getAttendanceDeviceId(),
         }
       );
-      rememberAttendanceStudent(sessionId, response.data.record.studentId);
       setMarkedStudent(student);
       setStatusMessage('Attendance marked using the current QR code.');
     } catch (markError) {
@@ -274,7 +268,7 @@ export function StudentAttendancePage() {
               ? <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-500" />
               : <ShieldCheck className="mx-auto h-12 w-12 text-amber-500" />}
             <CardTitle className="mt-3">
-              {alreadyMarked ? 'You are already marked!' : 'Attendance device restricted'}
+              {alreadyMarked ? 'You are already marked!' : 'Device Already Used!'}
             </CardTitle>
             <CardDescription>{session.collegeName}</CardDescription>
           </CardHeader>
@@ -282,7 +276,7 @@ export function StudentAttendancePage() {
             <p>
               {alreadyMarked
                 ? 'Your attendance has already been recorded on this device for this session.'
-                : 'This device has already been used to mark attendance for another student in this session.'}
+                : 'This device has already been used to mark attendance for this session.'}
             </p>
             {alreadyMarked && (
               <div className="flex flex-wrap items-center gap-3">
