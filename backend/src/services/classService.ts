@@ -28,6 +28,30 @@ export interface NewClassStudent {
   mobileNumber?: string;
 }
 
+export interface BulkStudentImportRecord {
+  enrollmentNo: string;
+  name: string;
+  email?: string;
+  mobileNumber?: string;
+  rowNumber: number;
+}
+
+export interface BulkStudentImportResult {
+  imported: Array<{
+    id: string;
+    enrollmentNo: string;
+    name: string;
+    rollNumber: string;
+  }>;
+  records: Array<{
+    rowNumber: number;
+    enrollmentNo: string;
+    name: string;
+    status: 'IMPORTED' | 'DUPLICATE' | 'INVALID' | 'FAILED';
+    reason?: string;
+  }>;
+}
+
 export interface NewClassInput {
   collegeName: string;
   branch: string;
@@ -268,6 +292,215 @@ export async function addStudentToClass(classId: string, input: NewClassStudent)
     await dbSession.endSession();
   }
   return studentId ? String(studentId) : null;
+}
+
+export async function findExistingStudentEnrollments(enrollmentNumbers: string[]) {
+  const normalized = [...new Set(enrollmentNumbers.map((value) => value.trim().toUpperCase()))];
+  if (normalized.length === 0) return [];
+  const students = await Student.find({
+    enrollmentNo: { $in: normalized },
+    isActive: true,
+  }).select('enrollmentNo').lean();
+  return students.map((student) => student.enrollmentNo);
+}
+
+function insertedDocuments<T>(error: unknown): T[] {
+  if (typeof error !== 'object' || error === null || !('insertedDocs' in error)) return [];
+  const documents = error.insertedDocs;
+  return Array.isArray(documents) ? documents as T[] : [];
+}
+
+function bulkWriteReason(error: unknown) {
+  if (error instanceof Error) return error.message;
+  return 'The database could not save this record.';
+}
+
+function isDuplicateWriteError(error: unknown, index: number) {
+  if (typeof error !== 'object' || error === null || !('writeErrors' in error)) return false;
+  const writeErrors = error.writeErrors;
+  if (!Array.isArray(writeErrors)) return false;
+  return writeErrors.some((writeError: unknown) => (
+    typeof writeError === 'object'
+    && writeError !== null
+    && 'index' in writeError
+    && 'code' in writeError
+    && writeError.index === index
+    && writeError.code === 11000
+  ));
+}
+
+export async function bulkAddStudentsToClass(
+  classId: string,
+  input: BulkStudentImportRecord[]
+): Promise<BulkStudentImportResult | null> {
+  if (!Types.ObjectId.isValid(classId)) return null;
+  const classRecord = await AcademicClass.findOne({ _id: classId, isActive: true }).lean();
+  if (!classRecord) return null;
+
+  const records = new Map<number, BulkStudentImportResult['records'][number]>();
+  const firstByEnrollment = new Map<string, number>();
+  const uniqueRecords: BulkStudentImportRecord[] = [];
+
+  for (const record of input) {
+    const enrollmentNo = record.enrollmentNo.trim().toUpperCase();
+    const name = record.name.trim().toUpperCase();
+    const normalizedRecord = { ...record, enrollmentNo, name };
+    const firstRow = firstByEnrollment.get(enrollmentNo);
+    if (firstRow !== undefined) {
+      records.set(record.rowNumber, {
+        rowNumber: record.rowNumber,
+        enrollmentNo,
+        name,
+        status: 'DUPLICATE',
+        reason: `Duplicate enrollment number in this import (first seen on row ${firstRow}).`,
+      });
+      continue;
+    }
+    firstByEnrollment.set(enrollmentNo, record.rowNumber);
+    uniqueRecords.push(normalizedRecord);
+  }
+
+  const existingEnrollments = new Set(
+    await findExistingStudentEnrollments(uniqueRecords.map((record) => record.enrollmentNo))
+  );
+  const newRecords = uniqueRecords.filter((record) => {
+    if (!existingEnrollments.has(record.enrollmentNo)) return true;
+    records.set(record.rowNumber, {
+      rowNumber: record.rowNumber,
+      enrollmentNo: record.enrollmentNo,
+      name: record.name,
+      status: 'DUPLICATE',
+      reason: 'Enrollment number is already registered to an active student.',
+    });
+    return false;
+  });
+
+  if (newRecords.length === 0) {
+    return { imported: [], records: input.map((record) => records.get(record.rowNumber)!).filter(Boolean) };
+  }
+
+  let createdStudents: Array<{
+    _id: Types.ObjectId;
+    enrollmentNo: string;
+    name: string;
+    rollNumber: string;
+  }> = [];
+  let studentInsertError: unknown;
+  try {
+    createdStudents = await Student.insertMany(
+      newRecords.map((record) => ({
+        rollNumber: record.enrollmentNo,
+        enrollmentNo: record.enrollmentNo,
+        name: record.name,
+        ...(record.email ? { email: record.email.trim().toLowerCase() } : {}),
+        ...(record.mobileNumber ? { mobileNumber: record.mobileNumber.trim() } : {}),
+        branch: classRecord.branch,
+        semester: classRecord.semester,
+        section: classRecord.section,
+        academicYear: classRecord.academicYear,
+        isActive: true,
+      })),
+      { ordered: false }
+    );
+  } catch (error) {
+    studentInsertError = error;
+    createdStudents = insertedDocuments<{
+      _id: Types.ObjectId;
+      enrollmentNo: string;
+      name: string;
+      rollNumber: string;
+    }>(error);
+  }
+
+  const createdByEnrollment = new Map(createdStudents.map((student) => [student.enrollmentNo, student]));
+  const createdRows = newRecords.filter((record) => createdByEnrollment.has(record.enrollmentNo));
+  let createdEnrollments: Array<{ studentId: Types.ObjectId }> = [];
+  let enrollmentInsertError: unknown;
+
+  try {
+    createdEnrollments = await Enrollment.insertMany(
+      createdRows.map((record) => {
+        const student = createdByEnrollment.get(record.enrollmentNo);
+        if (!student) throw new Error('An inserted student could not be matched to its enrollment number.');
+        return { classId: classRecord._id, studentId: student._id, isActive: true };
+      }),
+      { ordered: false }
+    );
+  } catch (error) {
+    enrollmentInsertError = error;
+    createdEnrollments = insertedDocuments<{ studentId: Types.ObjectId }>(error);
+  }
+
+  const enrolledStudentIds = new Set(createdEnrollments.map((entry) => String(entry.studentId)));
+  if (createdStudents.length > 0) {
+    const persistedEnrollments = await Enrollment.find({
+      classId: classRecord._id,
+      studentId: { $in: createdStudents.map((student) => student._id) },
+      isActive: true,
+    }).select('studentId').lean();
+    for (const entry of persistedEnrollments) enrolledStudentIds.add(String(entry.studentId));
+  }
+
+  const orphanedStudents = createdStudents.filter(
+    (student) => !enrolledStudentIds.has(String(student._id))
+  );
+  if (orphanedStudents.length > 0) {
+    const cleanup = await Student.updateMany(
+      { _id: { $in: orphanedStudents.map((student) => student._id) } },
+      { $set: { isActive: false } }
+    );
+    if (cleanup.matchedCount !== orphanedStudents.length) {
+      throw new Error('Some incomplete student imports could not be deactivated.');
+    }
+  }
+
+  const imported: BulkStudentImportResult['imported'] = [];
+  for (const record of newRecords) {
+    const student = createdByEnrollment.get(record.enrollmentNo);
+    if (!student) {
+      const sourceIndex = newRecords.indexOf(record);
+      const duplicate = isDuplicateWriteError(studentInsertError, sourceIndex);
+      records.set(record.rowNumber, {
+        rowNumber: record.rowNumber,
+        enrollmentNo: record.enrollmentNo,
+        name: record.name,
+        status: duplicate ? 'DUPLICATE' : 'FAILED',
+        reason: duplicate
+          ? 'Enrollment number was registered by another request during import.'
+          : bulkWriteReason(studentInsertError || new Error('Student was not inserted.')),
+      });
+      continue;
+    }
+
+    if (!enrolledStudentIds.has(String(student._id))) {
+      records.set(record.rowNumber, {
+        rowNumber: record.rowNumber,
+        enrollmentNo: record.enrollmentNo,
+        name: record.name,
+        status: 'FAILED',
+        reason: bulkWriteReason(enrollmentInsertError || new Error('Student enrollment was not saved.')),
+      });
+      continue;
+    }
+
+    imported.push({
+      id: String(student._id),
+      enrollmentNo: student.enrollmentNo,
+      name: student.name,
+      rollNumber: student.rollNumber,
+    });
+    records.set(record.rowNumber, {
+      rowNumber: record.rowNumber,
+      enrollmentNo: record.enrollmentNo,
+      name: record.name,
+      status: 'IMPORTED',
+    });
+  }
+
+  return {
+    imported,
+    records: input.map((record) => records.get(record.rowNumber)!).filter(Boolean),
+  };
 }
 
 export async function removeStudentFromClass(classId: string, studentId: string) {

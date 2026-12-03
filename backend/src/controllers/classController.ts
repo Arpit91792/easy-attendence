@@ -5,8 +5,10 @@ import { AuthenticatedRequest } from '../middleware/auth';
 import { objectIdParamSchema, parseRouteParam } from '../middleware/routeParams';
 import {
   addStudentToClass,
+  bulkAddStudentsToClass,
   createClass,
   deactivateClass,
+  findExistingStudentEnrollments,
   getClassForUser,
   listClassesForUser,
   removeStudentFromClass,
@@ -152,6 +154,90 @@ export async function addStudentHandler(req: Request, res: Response) {
     }
     throw error;
   }
+}
+
+const bulkStudentSchema = studentSchema.extend({
+  rowNumber: z.number().int().positive(),
+});
+
+export async function previewStudentImportHandler(req: AuthenticatedRequest, res: Response) {
+  const input = z.object({
+    enrollmentNumbers: z.array(z.string().trim().min(1).max(120)).max(1000),
+  }).safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({ success: false, message: 'Provide up to 1000 valid enrollment numbers.' });
+    return;
+  }
+  const duplicates = await findExistingStudentEnrollments(input.data.enrollmentNumbers);
+  res.json({ success: true, duplicateEnrollmentNumbers: duplicates });
+}
+
+export async function bulkAddStudentsHandler(req: Request, res: Response) {
+  const classId = parseRouteParam(
+    req,
+    res,
+    'classId',
+    objectIdParamSchema,
+    'Invalid class ID.'
+  );
+  if (!classId) return;
+
+  const rawStudents: unknown = req.body && typeof req.body === 'object'
+    ? (req.body as { students?: unknown }).students
+    : undefined;
+  if (!Array.isArray(rawStudents) || rawStudents.length > 1000) {
+    res.status(400).json({ success: false, message: 'Provide up to 1000 student records.' });
+    return;
+  }
+
+  const validStudents: Array<z.infer<typeof bulkStudentSchema>> = [];
+  const invalidRecords: Array<{
+    rowNumber: number;
+    enrollmentNo: string;
+    name: string;
+    status: 'INVALID';
+    reason: string;
+  }> = [];
+  rawStudents.forEach((value, index) => {
+    const parsed = bulkStudentSchema.safeParse(value);
+    if (parsed.success) {
+      validStudents.push(parsed.data);
+      return;
+    }
+
+    const record = typeof value === 'object' && value !== null
+      ? value as Record<string, unknown>
+      : {};
+    invalidRecords.push({
+      rowNumber: typeof record.rowNumber === 'number' ? record.rowNumber : index + 2,
+      enrollmentNo: typeof record.enrollmentNo === 'string' ? record.enrollmentNo : '',
+      name: typeof record.name === 'string' ? record.name : '',
+      status: 'INVALID',
+      reason: parsed.error.issues.map((issue) => issue.message).join('; '),
+    });
+  });
+
+  const result = await bulkAddStudentsToClass(classId, validStudents);
+  if (!result) {
+    res.status(404).json({ success: false, message: 'Class not found.' });
+    return;
+  }
+  const records = [...result.records, ...invalidRecords].sort((left, right) => left.rowNumber - right.rowNumber);
+  const successful = result.imported.length;
+  const duplicatesSkipped = records.filter((record) => record.status === 'DUPLICATE').length;
+  const invalidRejected = invalidRecords.length;
+  const failed = records.filter((record) => record.status === 'FAILED').length;
+  res.status(201).json({
+    success: true,
+    imported: result.imported,
+    records,
+    summary: {
+      successful,
+      duplicatesSkipped,
+      invalidRejected,
+      failed,
+    },
+  });
 }
 
 export async function removeStudentHandler(req: Request, res: Response) {
