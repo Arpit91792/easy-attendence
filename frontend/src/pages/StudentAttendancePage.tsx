@@ -93,7 +93,7 @@ function attendanceErrorData(error: unknown): AttendanceErrorData {
 
 function attendanceErrorMessage(error: unknown, fallback: string) {
   const { code } = attendanceErrorData(error);
-  if (code === 'QR_EXPIRED') return 'This QR code has expired. Scan the current code shown by the teacher.';
+  if (code === 'QR_EXPIRED') return 'QR expired. Scan the latest QR.';
   if (code === 'QR_CODE_INVALID') return 'This QR code is invalid or has been modified. Scan the current code shown by the teacher.';
   if (code === 'QR_CODE_ALREADY_USED') return 'This QR code has already been opened in another browser. Scan the current code shown by the teacher.';
   if (code === 'SESSION_CLOSED') return 'This attendance session has ended or closed.';
@@ -105,9 +105,13 @@ function attendanceErrorMessage(error: unknown, fallback: string) {
 
 interface StudentAttendancePageProps {
   sessionIdOverride?: string;
+  onRetryScan?: () => void;
 }
 
-export function StudentAttendancePage({ sessionIdOverride }: StudentAttendancePageProps = {}) {
+export function StudentAttendancePage({
+  sessionIdOverride,
+  onRetryScan,
+}: StudentAttendancePageProps = {}) {
   const { sessionId: routeSessionId = '' } = useParams();
   const sessionId = sessionIdOverride ?? routeSessionId;
   const [searchParams] = useSearchParams();
@@ -639,6 +643,11 @@ export function StudentAttendancePage({ sessionIdOverride }: StudentAttendancePa
               )}
               {statusMessage && <p role="status" className="text-sm text-muted-foreground">{statusMessage}</p>}
               {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+              {error.toLowerCase().includes('qr') && onRetryScan && (
+                <Button className="w-full" variant="outline" onClick={onRetryScan}>
+                  Scan the latest QR
+                </Button>
+              )}
               {(sessionClosed || secondsRemaining <= 0) && (
                 <p role="alert" className="text-sm text-destructive">
                   {sessionClosed ? 'This attendance session has ended.' : 'This attendance session has expired.'}
@@ -646,7 +655,14 @@ export function StudentAttendancePage({ sessionIdOverride }: StudentAttendancePa
               )}
             </>
           ) : (
-            <p role="alert" className="text-sm text-destructive">{error || 'This attendance session is unavailable.'}</p>
+            <div className="space-y-3">
+              <p role="alert" className="text-sm text-destructive">{error || 'This attendance session is unavailable.'}</p>
+              {sessionIdOverride && onRetryScan && (
+                <Button className="w-full" variant="outline" onClick={onRetryScan}>
+                  Scan the latest QR
+                </Button>
+              )}
+            </div>
           )}
         </CardContent>
       </Card>
