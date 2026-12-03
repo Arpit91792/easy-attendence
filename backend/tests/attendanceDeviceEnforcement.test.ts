@@ -6,7 +6,7 @@ import {
   AttendanceWorkflowError,
   canReuseQrCodeUse,
   createQrCode,
-  createStudentMarkUrl,
+  createStudentAttendanceUrl,
   validateQrCode,
 } from '../src/services/attendanceSessionService';
 import {
@@ -177,14 +177,23 @@ test('QR codes from one session validate only against that session ID', () => {
   );
 });
 
-test('attendance QR base URLs use the dedicated student-mark route and session reference', () => {
-  const url = new URL(createStudentMarkUrl(
+test('a forged QR signature is rejected', () => {
+  const tokenHash = 'f'.repeat(64);
+  const qrCode = `${Date.now()}.${'A'.repeat(43)}`;
+
+  assert.throws(
+    () => validateQrCode(sessionX, tokenHash, qrCode),
+    (error) => error instanceof AttendanceWorkflowError && error.code === 'QR_CODE_INVALID'
+  );
+});
+
+test('attendance QR URLs use the student attendance route and session reference', () => {
+  const url = new URL(createStudentAttendanceUrl(
     'https://easy-attendence-frontend.vercel.app',
     sessionX,
     'session-public-token'
   ));
-  assert.equal(url.pathname, '/student-mark');
-  assert.equal(url.searchParams.get('sessionId'), sessionX);
+  assert.equal(url.pathname, `/attendance/${sessionX}`);
   assert.equal(url.searchParams.get('token'), 'session-public-token');
 });
 

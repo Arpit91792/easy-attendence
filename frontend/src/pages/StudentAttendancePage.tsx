@@ -1,8 +1,9 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
-import { useParams, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Clock3, ShieldCheck } from 'lucide-react';
 import { io } from 'socket.io-client';
+import { AttendanceQrScanner, type AttendanceQrValues } from '@/components/attendance/AttendanceQrScanner';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
@@ -14,6 +15,7 @@ import {
   storeAttendanceDeviceId,
 } from '@/lib/attendanceDevice';
 import { api } from '@/lib/api';
+import { isGoogleChromeBrowser, UNSUPPORTED_BROWSER_MESSAGE } from '@/lib/browserSupport';
 import { getSocketUrl } from '@/lib/socket';
 
 interface PublicSession {
@@ -47,7 +49,7 @@ interface AttendanceErrorData {
 }
 
 const IDENTITY_STORAGE_UNAVAILABLE_MESSAGE =
-  'Brave cannot save a persistent attendance identity. Enable website storage for this site and reopen the QR in the same Brave profile. Attendance is disabled until the identity can be stored.';
+  'Chrome cannot save a persistent attendance identity. Enable website storage for this site and reopen the QR in the same Chrome profile. Attendance is disabled until the identity can be stored.';
 
 interface PublicSessionResponse {
   session: PublicSession;
@@ -103,20 +105,15 @@ function attendanceErrorMessage(error: unknown, fallback: string) {
   return errorMessage(error, fallback);
 }
 
-interface StudentAttendancePageProps {
-  sessionIdOverride?: string;
-  onRetryScan?: () => void;
-}
-
-export function StudentAttendancePage({
-  sessionIdOverride,
-  onRetryScan,
-}: StudentAttendancePageProps = {}) {
+export function StudentAttendancePage() {
   const { sessionId: routeSessionId = '' } = useParams();
-  const sessionId = sessionIdOverride ?? routeSessionId;
+  const sessionId = routeSessionId;
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token') || '';
   const qrCode = searchParams.get('code') || '';
+  const hasAttendanceQr = Boolean(sessionId && token && qrCode);
+  const [chromeAllowed, setChromeAllowed] = useState<boolean | null>(null);
   const [session, setSession] = useState<PublicSession | null>(null);
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [identityStorageUnavailable, setIdentityStorageUnavailable] = useState(false);
@@ -140,11 +137,26 @@ export function StudentAttendancePage({
 
   useEffect(() => {
     let active = true;
-    if (!sessionId || !token || !qrCode) {
-      setError('A valid attendance QR is required. Scan the current QR code shown on the teacher screen.');
+    void isGoogleChromeBrowser(navigator)
+      .then((allowed) => {
+        if (active) setChromeAllowed(allowed);
+      })
+      .catch(() => {
+        if (active) setChromeAllowed(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (chromeAllowed !== true || !hasAttendanceQr) {
       setLoading(false);
       return;
     }
+
+    let active = true;
+    setLoading(true);
     const loadPublicSession = async () => {
       try {
         if (!isSecureAttendanceContext()) {
@@ -232,9 +244,22 @@ export function StudentAttendancePage({
     return () => {
       active = false;
     };
-  }, [qrCode, sessionId, token]);
+  }, [chromeAllowed, hasAttendanceQr, qrCode, sessionId, token]);
+
+  const handleQrScan = useCallback((values: AttendanceQrValues) => {
+    const params = new URLSearchParams({ token: values.token, code: values.code });
+    navigate(
+      `/attendance/${encodeURIComponent(values.sessionId)}?${params.toString()}`,
+      { replace: true }
+    );
+  }, [navigate]);
+
+  const retryScan = () => {
+    navigate(`/attendance/${encodeURIComponent(sessionId)}`, { replace: true });
+  };
 
   const useThisBrowserForAttendance = async () => {
+    if (chromeAllowed !== true || !hasAttendanceQr) return;
     if (!token || !qrCode) {
       setError('Open the current attendance link before setting up this browser.');
       return;
@@ -254,7 +279,7 @@ export function StudentAttendancePage({
       }
       if ((identityPreviouslyInitialized || storage.previouslyInitialized) && !storage.deviceId) {
         setIdentityNeedsSetup(true);
-        setError('The previous browser identity is missing. Reopen this link in the Brave profile where it was first opened; a replacement will not be generated.');
+        setError('The previous browser identity is missing. Reopen this link in the Chrome profile where it was first opened; a replacement will not be generated.');
         return;
       }
       const newDeviceId = storage.deviceId || createAttendanceDeviceId();
@@ -318,7 +343,7 @@ export function StudentAttendancePage({
   }, [session]);
 
   useEffect(() => {
-    if (!session) return;
+    if (chromeAllowed !== true || !session) return;
     const socket = io(getSocketUrl(), {
       path: '/api/socket.io',
       withCredentials: true,
@@ -340,7 +365,7 @@ export function StudentAttendancePage({
       socket.emit('session:leave', sessionId);
       socket.disconnect();
     };
-  }, [session, sessionId, student, token]);
+  }, [chromeAllowed, session, sessionId, student, token]);
 
   const getPersistentDeviceId = () => {
     if (!isSecureAttendanceContext()) {
@@ -358,7 +383,7 @@ export function StudentAttendancePage({
       console.info('[AttendanceIdentity] saved identity missing or changed; request blocked');
       setIdentityPreviouslyInitialized(true);
       setIdentityNeedsSetup(true);
-      setError('The saved browser identity is missing or changed. Reopen this link in the Brave profile where it was first opened; a replacement will not be generated.');
+      setError('The saved browser identity is missing or changed. Reopen this link in the Chrome profile where it was first opened; a replacement will not be generated.');
       return null;
     }
     return storage.deviceId;
@@ -366,6 +391,7 @@ export function StudentAttendancePage({
 
   const verifyEnrollment = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (chromeAllowed !== true || !hasAttendanceQr) return;
     setError('');
     setStatusMessage('');
     const persistentDeviceId = getPersistentDeviceId();
@@ -409,6 +435,7 @@ export function StudentAttendancePage({
   };
 
   const markWithLink = async () => {
+    if (chromeAllowed !== true || !hasAttendanceQr) return;
     setError('');
     setStatusMessage('');
     if (!session || sessionClosed || secondsRemaining <= 0) {
@@ -454,6 +481,33 @@ export function StudentAttendancePage({
     }
   };
 
+  if (chromeAllowed === null) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-background p-4">
+        <p className="text-sm text-muted-foreground">Checking browser support…</p>
+      </main>
+    );
+  }
+
+  if (!chromeAllowed) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-background p-4">
+        <Card className="w-full max-w-lg">
+          <CardHeader>
+            <CardTitle>Unsupported browser</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p role="alert" className="text-sm text-destructive">{UNSUPPORTED_BROWSER_MESSAGE}</p>
+          </CardContent>
+        </Card>
+      </main>
+    );
+  }
+
+  if (!hasAttendanceQr) {
+    return <AttendanceQrScanner onScan={handleQrScan} />;
+  }
+
   if (loading) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-background p-4">
@@ -472,7 +526,7 @@ export function StudentAttendancePage({
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
             <p role="alert" className="text-destructive">{error || IDENTITY_STORAGE_UNAVAILABLE_MESSAGE}</p>
-            <p>Enable persistent website storage for the official HTTPS site in Brave, leave Private Browsing if enabled, and reopen the QR using the same Brave profile.</p>
+            <p>Enable persistent website storage for the official HTTPS site, leave Private Browsing if enabled, and reopen the QR using the same Chrome profile.</p>
           </CardContent>
         </Card>
       </main>
@@ -557,11 +611,11 @@ export function StudentAttendancePage({
           </CardHeader>
           <CardContent className="space-y-4 text-sm">
             <p>
-              Native Camera may open this link in a different browser profile. Reopen it in the same Brave profile where the attendance identity was created. Brave and Safari do not share cookies or local storage.
+              Native Camera may open this link in a different browser profile. Reopen it in the same Chrome profile where the attendance identity was created.
             </p>
             <p>
               {identityPreviouslyInitialized
-                ? 'No replacement identity will be generated. Reopen this link in the same Brave profile with its original site data. Brave and Safari do not share browser identity.'
+                ? 'No replacement identity will be generated. Reopen this link in the same Chrome profile with its original site data.'
                 : 'A separate browser profile has a separate identity. SmartAttend cannot determine whether two browser profiles belong to the same physical phone.'}
             </p>
             {error && <p role="alert" className="text-destructive">{error}</p>}
@@ -643,8 +697,8 @@ export function StudentAttendancePage({
               )}
               {statusMessage && <p role="status" className="text-sm text-muted-foreground">{statusMessage}</p>}
               {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-              {error.toLowerCase().includes('qr') && onRetryScan && (
-                <Button className="w-full" variant="outline" onClick={onRetryScan}>
+              {error.toLowerCase().includes('qr') && (
+                <Button className="w-full" variant="outline" onClick={retryScan}>
                   Scan the latest QR
                 </Button>
               )}
@@ -657,11 +711,7 @@ export function StudentAttendancePage({
           ) : (
             <div className="space-y-3">
               <p role="alert" className="text-sm text-destructive">{error || 'This attendance session is unavailable.'}</p>
-              {sessionIdOverride && onRetryScan && (
-                <Button className="w-full" variant="outline" onClick={onRetryScan}>
-                  Scan the latest QR
-                </Button>
-              )}
+              <Button className="w-full" variant="outline" onClick={retryScan}>Scan the latest QR</Button>
             </div>
           )}
         </CardContent>

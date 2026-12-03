@@ -107,9 +107,11 @@ npm run build
   Classes without a subject automatically receive a hidden General Attendance
   subject when their first session starts.
 - Student check-in requires scanning a teacher-displayed QR code that changes
-  every second. QR codes expire shortly after rotation; enrollment is checked
-  before attendance is marked. QR check-in does not verify Bluetooth or
-  physical location.
+  every second, using Google Chrome on desktop, Android, or identifiable Chrome
+  on iOS. Browser-brand detection is a fail-closed convenience check, not a
+  tamper-proof security boundary; the backend validates QR signatures, session
+  state, and the 10-second QR lifetime. Enrollment is checked before attendance
+  is marked. QR check-in does not verify Bluetooth or physical location.
 - Ending a session expires its link, marks remaining enrolled students absent,
   and updates the teacher view in real time.
 - The rotating QR check-in works without an app. The optional Android teacher

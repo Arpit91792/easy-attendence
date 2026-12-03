@@ -48,20 +48,19 @@ function tokenMatches(token: string, hash: string) {
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
-export function createStudentMarkUrl(
+export function createStudentAttendanceUrl(
   appOrigin: string,
   sessionId: string,
   publicToken: string
 ) {
-  const url = new URL('/student-mark', appOrigin);
-  url.searchParams.set('sessionId', sessionId);
+  const url = new URL(`/attendance/${encodeURIComponent(sessionId)}`, appOrigin);
   url.searchParams.set('token', publicToken);
   return url.toString();
 }
 
-function studentMarkUrl(sessionId: string, publicToken: string) {
+function studentAttendanceUrl(sessionId: string, publicToken: string) {
   const appOrigin = env.CLIENT_ORIGIN.split(',')[0].trim();
-  return createStudentMarkUrl(appOrigin, sessionId, publicToken);
+  return createStudentAttendanceUrl(appOrigin, sessionId, publicToken);
 }
 
 function signValue(value: string) {
@@ -76,8 +75,7 @@ export function createQrCode(sessionId: string, publicTokenHash: string, timesta
 export function validateQrCode(
   sessionId: string,
   publicTokenHash: string,
-  qrCode: string,
-  allowExpired = false
+  qrCode: string
 ) {
   const [timestampText, signature, extra] = qrCode.split('.');
   const timestamp = Number(timestampText);
@@ -87,7 +85,7 @@ export function validateQrCode(
     !Number.isSafeInteger(timestamp) ||
     !/^[A-Za-z0-9_-]{43}$/.test(signature || '') ||
     timestamp > nowMs + 1_000 ||
-    (!allowExpired && nowMs - timestamp > QR_CODE_MAX_AGE_MS)
+    nowMs - timestamp > QR_CODE_MAX_AGE_MS
   ) {
     throw new AttendanceWorkflowError(
       'This QR code has expired. Scan the current code on the teacher screen.',
@@ -355,7 +353,7 @@ export async function createAttendanceSession(input: {
     status: 'ACTIVE',
     broadcasterStatus: 'PENDING',
   });
-  const attendanceUrl = studentMarkUrl(sessionId, publicToken);
+  const attendanceUrl = studentAttendanceUrl(sessionId, publicToken);
   return {
     sessionId: session.sessionId,
     classId: String(classRecord._id),
@@ -396,7 +394,7 @@ export async function getActiveSessionsForTeacher(teacherId: string) {
     expiresAt: session.expiresAt,
     lectureNumber: session.lectureNumber,
     broadcasterStatus: session.broadcasterStatus,
-    attendanceUrl: studentMarkUrl(session.sessionId, session.publicToken),
+    attendanceUrl: studentAttendanceUrl(session.sessionId, session.publicToken),
   }));
 }
 
@@ -415,7 +413,7 @@ export async function getAttendanceQrCodes(sessionId: string, teacherId: string)
   const firstTimestamp = Math.floor(serverTime.getTime() / 1000) * 1000;
   return {
     serverTime: serverTime.toISOString(),
-    attendanceUrl: studentMarkUrl(sessionId, session.publicToken),
+    attendanceUrl: studentAttendanceUrl(sessionId, session.publicToken),
     codes: Array.from({ length: QR_CODE_BATCH_SECONDS }, (_value, index) => {
       const timestamp = firstTimestamp + index * 1000;
       return {
@@ -471,7 +469,7 @@ export async function getPublicSession(
   deviceId: string
 ) {
   const session = await getActiveSession(sessionId, publicToken);
-  const timestamp = validateQrCode(sessionId, session.publicTokenHash, qrCode, true);
+  let timestamp = validateQrCode(sessionId, session.publicTokenHash, qrCode);
   const existingDeviceRecord = await AttendanceRecord.findOne({
     sessionId,
     deviceId,
@@ -482,9 +480,7 @@ export async function getPublicSession(
     existingRecord: Boolean(existingDeviceRecord),
     decision: existingDeviceRecord ? 'blocked_existing_record' : 'eligible',
   });
-  if (!existingDeviceRecord) {
-    validateQrCode(sessionId, session.publicTokenHash, qrCode);
-  }
+  timestamp = validateQrCode(sessionId, session.publicTokenHash, qrCode);
   const [classRecord, subject, teacher] = await Promise.all([
     AcademicClass.findById(session.classId).select('collegeName branch semester section').lean(),
     Subject.findById(session.subjectId).select('name code').lean(),
@@ -1551,7 +1547,7 @@ export async function getTeacherAttendanceSession(sessionId: string, teacherId: 
     throw new AttendanceWorkflowError('You are not assigned to this attendance session.', 403, 'FORBIDDEN');
   }
   const report = await getAttendanceSessionReport(sessionId);
-  const attendanceUrl = studentMarkUrl(sessionId, session.publicToken);
+  const attendanceUrl = studentAttendanceUrl(sessionId, session.publicToken);
   return {
     ...report,
     attendanceUrl,

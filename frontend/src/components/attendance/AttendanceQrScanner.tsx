@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Html5Qrcode } from 'html5-qrcode';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
-import { StudentAttendancePage } from '@/pages/StudentAttendancePage';
 
-const SCANNER_ELEMENT_ID = 'student-mark-qr-reader';
+const SCANNER_ELEMENT_ID = 'student-attendance-qr-reader';
 const SCANNER_CONFIG = {
   fps: 10,
   qrbox: { width: 250, height: 250 },
 };
 
-interface AttendanceQrValues {
+export interface AttendanceQrValues {
   sessionId: string;
   token: string;
   code: string;
@@ -20,9 +18,10 @@ interface AttendanceQrValues {
 function parseAttendanceQr(value: string): AttendanceQrValues | null {
   try {
     const url = new URL(value, window.location.origin);
-    if (url.pathname.replace(/\/+$/, '') !== '/student-mark') return null;
+    const sessionIdMatch = /^\/attendance\/([^/]+)\/?$/.exec(url.pathname);
+    if (!sessionIdMatch) return null;
 
-    const sessionId = url.searchParams.get('sessionId') || '';
+    const sessionId = decodeURIComponent(sessionIdMatch[1]);
     const token = url.searchParams.get('token') || '';
     const code = url.searchParams.get('code') || '';
     if (!sessionId || !token || !code) return null;
@@ -50,17 +49,16 @@ function cameraErrorMessage(error: unknown): string {
   return 'Unable to start the camera. Allow camera access and try again.';
 }
 
-export function StudentMarkPage() {
-  const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
-  const sessionId = searchParams.get('sessionId') || '';
-  const token = searchParams.get('token') || '';
-  const code = searchParams.get('code') || '';
-  const hasQrParameters = Boolean(sessionId && token && code);
+interface AttendanceQrScannerProps {
+  onScan: (values: AttendanceQrValues) => void;
+}
+
+export function AttendanceQrScanner({ onScan }: AttendanceQrScannerProps) {
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const startPromiseRef = useRef<Promise<void> | null>(null);
   const lifecycleRef = useRef(0);
   const scanHandledRef = useRef(false);
+  const onScanRef = useRef(onScan);
   const lastInvalidScanRef = useRef('');
   const [isScanning, setIsScanning] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
@@ -68,7 +66,13 @@ export function StudentMarkPage() {
   const [scanError, setScanError] = useState('');
   const [cameraDevices, setCameraDevices] = useState<Array<{ id: string; label: string }>>([]);
 
-  const startCamera = useCallback(async (camera: string | MediaTrackConstraints = { facingMode: 'environment' }) => {
+  useEffect(() => {
+    onScanRef.current = onScan;
+  }, [onScan]);
+
+  const startCamera = useCallback(async (
+    camera: string | MediaTrackConstraints = { facingMode: { ideal: 'environment' } }
+  ) => {
     const lifecycle = lifecycleRef.current;
     if (!window.isSecureContext) {
       setScanError('Camera access requires HTTPS. Open the official attendance link over HTTPS.');
@@ -120,11 +124,7 @@ export function StudentMarkPage() {
               }
               if (scannerRef.current === scanner) scannerRef.current = null;
               setIsScanning(false);
-              const params = new URLSearchParams();
-              Object.entries(qrValues).forEach(([key, value]) => {
-                if (value !== undefined) params.set(key, value);
-              });
-              navigate({ pathname: '/student-mark', search: `?${params.toString()}` }, { replace: true });
+              onScanRef.current(qrValues);
             })
             .catch(() => {
               scanHandledRef.current = false;
@@ -174,10 +174,9 @@ export function StudentMarkPage() {
       if (startPromiseRef.current === startPromise) startPromiseRef.current = null;
       if (lifecycle === lifecycleRef.current) setIsStarting(false);
     }
-  }, [navigate]);
+  }, []);
 
   useEffect(() => {
-    if (hasQrParameters) return;
     const lifecycle = lifecycleRef.current + 1;
     lifecycleRef.current = lifecycle;
     const startTimer = window.setTimeout(() => {
@@ -204,7 +203,7 @@ export function StudentMarkPage() {
           .finally(() => setIsScanning(false));
       });
     };
-  }, [hasQrParameters, startCamera]);
+  }, [startCamera]);
 
   const switchCamera = async () => {
     const scanner = scannerRef.current;
@@ -234,15 +233,6 @@ export function StudentMarkPage() {
     }
     void startCamera();
   };
-
-  if (hasQrParameters) {
-    return (
-      <StudentAttendancePage
-        sessionIdOverride={sessionId}
-        onRetryScan={() => navigate('/student-mark', { replace: true })}
-      />
-    );
-  }
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-background p-4">
