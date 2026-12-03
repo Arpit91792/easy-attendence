@@ -56,7 +56,7 @@ export async function createSubjectHandler(req: Request, res: Response) {
     res.status(400).json({ success: false, message: 'Provide valid subject details.' });
     return;
   }
-  const auth = (req as AuthenticatedRequest).auth;
+  const auth = req.auth;
   if (!auth || !Types.ObjectId.isValid(auth.userId)) {
     res.status(401).json({ success: false, message: 'A database-backed administrator session is required.' });
     return;
