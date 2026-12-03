@@ -602,6 +602,42 @@ export async function markPresentWithBluetooth(input: {
   let recordId: Types.ObjectId | null = null;
   try {
     await dbSession.withTransaction(async () => {
+      const existingStudentRecord = await AttendanceRecord.findOne({
+        sessionId: input.sessionId,
+        studentId: student._id,
+      })
+        .select('status markedAt')
+        .session(dbSession)
+        .lean();
+      if (existingStudentRecord) {
+        throw new AttendanceWorkflowError(
+          'Your attendance has already been recorded for this session.',
+          409,
+          'ALREADY_MARKED',
+          {
+            attendance: {
+              status: existingStudentRecord.status,
+              markedAt: existingStudentRecord.markedAt,
+            },
+          }
+        );
+      }
+
+      const existingDeviceRecord = await AttendanceRecord.findOne({
+        sessionId: input.sessionId,
+        deviceId: input.deviceId.trim(),
+      })
+        .select('studentId')
+        .session(dbSession)
+        .lean();
+      if (existingDeviceRecord && !existingDeviceRecord.studentId.equals(student._id)) {
+        throw new AttendanceWorkflowError(
+          'This device has already been used to mark attendance for another student in this session.',
+          409,
+          'DEVICE_ALREADY_USED'
+        );
+      }
+
       const currentSession = await AttendanceSession.findOneAndUpdate(
         {
           _id: session._id,
@@ -633,10 +669,33 @@ export async function markPresentWithBluetooth(input: {
     });
   } catch (error) {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) {
+      const existingDeviceRecord = await AttendanceRecord.findOne({
+        sessionId: input.sessionId,
+        deviceId: input.deviceId.trim(),
+      }).select('studentId').lean();
+      if (existingDeviceRecord && !existingDeviceRecord.studentId.equals(student._id)) {
+        throw new AttendanceWorkflowError(
+          'This device has already been used to mark attendance for another student in this session.',
+          409,
+          'DEVICE_ALREADY_USED'
+        );
+      }
+      const existingStudentRecord = await AttendanceRecord.findOne({
+        sessionId: input.sessionId,
+        studentId: student._id,
+      }).select('status markedAt').lean();
       throw new AttendanceWorkflowError(
-        'This student or device has already submitted attendance for this session.',
+        'Your attendance has already been recorded for this session.',
         409,
-        'DUPLICATE_SUBMISSION'
+        'ALREADY_MARKED',
+        existingStudentRecord
+          ? {
+              attendance: {
+                status: existingStudentRecord.status,
+                markedAt: existingStudentRecord.markedAt,
+              },
+            }
+          : undefined
       );
     }
     throw error;
@@ -1236,7 +1295,6 @@ export async function updateTeacherAttendanceRecord(
         record.status = status;
         record.bluetoothVerified = false;
         record.rssi = undefined;
-        record.deviceId = undefined;
         record.markedAt = status === 'PRESENT' ? new Date() : undefined;
         await record.save({ session: dbSession });
       } else if (!record) {
