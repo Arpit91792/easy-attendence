@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
-import { Plus, RefreshCw, School, Trash2, Upload, UserPlus } from 'lucide-react';
+import { Plus, RefreshCw, School, Trash2, UserPlus } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import {
@@ -12,14 +12,6 @@ import {
 } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { api } from '@/lib/api';
-import {
-  downloadStudentImportExcelTemplate,
-  downloadStudentImportTemplate,
-  ImportedStudent,
-  readStudentImportFile,
-  readStudentImportText,
-  StudentImportRow,
-} from '@/lib/studentImport';
 import {
   InstitutionClass,
   InstitutionStudent,
@@ -34,40 +26,13 @@ interface ClassDraft {
   students: Array<{
     enrollmentNo: string;
     name: string;
-    email?: string;
-    mobileNumber?: string;
   }>;
 }
 
 interface StudentFormEntry {
-  id: number | string;
+  id: number;
   enrollmentNo: string;
   name: string;
-  email?: string;
-  mobileNumber?: string;
-  saved?: boolean;
-}
-
-interface BulkImportResponse {
-  imported: Array<{
-    id: string;
-    enrollmentNo: string;
-    name: string;
-    rollNumber: string;
-  }>;
-  records: Array<{
-    rowNumber: number;
-    enrollmentNo: string;
-    name: string;
-    status: 'IMPORTED' | 'DUPLICATE' | 'INVALID' | 'FAILED';
-    reason?: string;
-  }>;
-  summary: {
-    successful: number;
-    duplicatesSkipped: number;
-    invalidRejected: number;
-    failed: number;
-  };
 }
 
 function getErrorMessage(error: unknown, fallback: string) {
@@ -172,17 +137,16 @@ export function DatabaseClassesPage() {
     }
   };
 
-  const saveClass = async (draft: ClassDraft): Promise<string> => {
+  const saveClass = async (draft: ClassDraft) => {
     setError('');
     setNotice('');
     setSaving(true);
     try {
-      const response = await api.post<{ classId: string }>('/classes', draft);
+      await api.post('/classes', draft);
+      setCreateOpen(false);
       await loadData();
-      return response.data.classId;
     } catch (requestError) {
       setError(getErrorMessage(requestError, 'Unable to save class.'));
-      throw requestError;
     } finally {
       setSaving(false);
     }
@@ -542,7 +506,6 @@ export function DatabaseClassesPage() {
           saving={saving}
           onClose={() => setCreateOpen(false)}
           onSave={saveClass}
-          onImportComplete={loadData}
         />
       )}
     </div>
@@ -577,229 +540,32 @@ function CreateClassModal({
   saving,
   onClose,
   onSave,
-  onImportComplete,
 }: {
   saving: boolean;
   onClose: () => void;
-  onSave: (draft: ClassDraft) => Promise<string>;
-  onImportComplete: () => Promise<void>;
+  onSave: (draft: ClassDraft) => Promise<void>;
 }) {
   const [branch, setBranch] = useState('');
   const [semester, setSemester] = useState('');
   const [section, setSection] = useState('');
   const [students, setStudents] = useState<StudentFormEntry[]>([]);
-  const [bulkOpen, setBulkOpen] = useState(false);
-  const [pasteText, setPasteText] = useState('');
-  const [importRows, setImportRows] = useState<Array<StudentImportRow & {
-    serverStatus?: 'IMPORTED' | 'DUPLICATE' | 'INVALID' | 'FAILED';
-    serverReason?: string;
-  }>>([]);
-  const [databaseDuplicates, setDatabaseDuplicates] = useState<Set<string>>(new Set());
-  const [checkingDuplicates, setCheckingDuplicates] = useState(false);
-  const [duplicateCheckFailed, setDuplicateCheckFailed] = useState(false);
-  const [bulkError, setBulkError] = useState('');
-  const [importing, setImporting] = useState(false);
-  const [createdClassId, setCreatedClassId] = useState('');
-  const [importSummary, setImportSummary] = useState<BulkImportResponse['summary'] | null>(null);
   const nextStudentId = useRef(0);
-  const duplicateRequestId = useRef(0);
 
-  useEffect(() => {
-    const requestId = ++duplicateRequestId.current;
-    const enrollmentNumbers = [...new Set(
-      importRows
-        .map((row) => row.enrollmentNo.trim().toUpperCase())
-        .filter(Boolean)
-    )];
-    if (enrollmentNumbers.length === 0) {
-      setDatabaseDuplicates(new Set());
-      setCheckingDuplicates(false);
-      setDuplicateCheckFailed(false);
-      return;
-    }
-
-    setCheckingDuplicates(true);
-    setDuplicateCheckFailed(false);
-    const timerId = window.setTimeout(() => {
-      void api.post<{ duplicateEnrollmentNumbers: string[] }>(
-        '/classes/students/import-preview',
-        { enrollmentNumbers }
-      ).then((response) => {
-        if (requestId !== duplicateRequestId.current) return;
-        setDatabaseDuplicates(new Set(
-          response.data.duplicateEnrollmentNumbers.map((value) => value.toUpperCase())
-        ));
-        setBulkError('');
-      }).catch((requestError: unknown) => {
-        if (requestId !== duplicateRequestId.current) return;
-        setDuplicateCheckFailed(true);
-        setBulkError(getErrorMessage(requestError, 'Unable to check existing enrollment numbers.'));
-      }).finally(() => {
-        if (requestId === duplicateRequestId.current) setCheckingDuplicates(false);
-      });
-    }, 250);
-    return () => window.clearTimeout(timerId);
-  }, [importRows]);
-
-  const rowProblems = (row: StudentImportRow, index: number) => {
-    const errors: string[] = [];
-    const enrollmentNo = row.enrollmentNo.trim().toUpperCase();
-    const name = row.name.trim();
-    if (!enrollmentNo) errors.push('Enrollment Number is required.');
-    else if (enrollmentNo.length > 120) errors.push('Enrollment Number must be 120 characters or fewer.');
-    if (!name) errors.push('Student Name is required.');
-    else if (name.length < 2 || name.length > 120) errors.push('Student Name must be 2–120 characters.');
-    if (row.email && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.email.trim()) || row.email.length > 254)) {
-      errors.push('Enter a valid email address (maximum 254 characters).');
-    }
-    if (row.mobileNumber && row.mobileNumber.length > 30) {
-      errors.push('Mobile Number must be 30 characters or fewer.');
-    }
-
-    const duplicateRow = importRows.findIndex((other, otherIndex) =>
-      otherIndex < index && other.enrollmentNo.trim().toUpperCase() === enrollmentNo
-    );
-    if (enrollmentNo && duplicateRow >= 0) {
-      errors.push(`Duplicate enrollment number in this file (row ${importRows[duplicateRow].sourceRow}).`);
-    } else if (enrollmentNo && databaseDuplicates.has(enrollmentNo)) {
-      errors.push('Enrollment number already exists in the database.');
-    }
-    if (row.serverStatus === 'DUPLICATE') errors.push(row.serverReason || 'Duplicate enrollment number.');
-    if (row.serverStatus === 'INVALID') errors.push(row.serverReason || 'This record is invalid.');
-    return errors;
-  };
-
-  const recordImportRows = (records: ImportedStudent[]) => {
-    if (records.length > 1000) {
-      setBulkError('Import is limited to 1000 student records at a time.');
-      return;
-    }
-    setBulkError('');
-    setImportSummary(null);
-    setImportRows(records.map((record, index) => ({
-      ...record,
-      id: nextStudentId.current++,
-      sourceRow: index + 2,
-    })));
-  };
-
-  const importFile = async (file: File | undefined) => {
-    if (!file) return;
-    try {
-      recordImportRows(await readStudentImportFile(file));
-    } catch (requestError) {
-      setBulkError(getErrorMessage(requestError, 'Unable to read the selected file.'));
-    }
-  };
-
-  const previewPastedRecords = () => {
-    try {
-      recordImportRows(readStudentImportText(pasteText));
-    } catch (requestError) {
-      setBulkError(getErrorMessage(requestError, 'Unable to read the pasted records.'));
-    }
-  };
-
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
+  const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setBulkError('');
-    setImporting(true);
-
-    try {
-      let classId = createdClassId;
-      if (!classId) {
-        const currentYear = new Date().getFullYear();
-        classId = await onSave({
-          collegeName: import.meta.env.VITE_COLLEGE_NAME?.trim() || 'College',
-          branch: branch.trim().toUpperCase(),
-          semester: semester.trim().toUpperCase(),
-          section: section.trim().toUpperCase(),
-          academicYear: `${currentYear}-${currentYear + 1}`,
-          students: students
-            .filter((student) => !student.saved)
-            .map(({ name, enrollmentNo, email, mobileNumber }) => ({
-              name: name.trim().toUpperCase(),
-              enrollmentNo: enrollmentNo.trim().toUpperCase(),
-              ...(email?.trim() ? { email: email.trim().toLowerCase() } : {}),
-              ...(mobileNumber?.trim() ? { mobileNumber: mobileNumber.trim() } : {}),
-            })),
-        });
-        setCreatedClassId(classId);
-      }
-
-      if (importRows.length === 0) {
-        onClose();
-        return;
-      }
-      if (duplicateCheckFailed) {
-        setBulkError('Resolve the database duplicate check before importing students.');
-        return;
-      }
-      if (checkingDuplicates) {
-        setBulkError('Wait for the database duplicate check to finish.');
-        return;
-      }
-
-      const rowsToImport = importRows.filter((row) =>
-        row.serverStatus !== 'IMPORTED'
-        && row.serverStatus !== 'DUPLICATE'
-        && row.serverStatus !== 'INVALID'
-      );
-      const response = await api.post<BulkImportResponse>(
-        `/classes/${encodeURIComponent(classId)}/students/bulk`,
-        {
-          students: rowsToImport.map((row) => ({
-            rowNumber: row.sourceRow,
-            enrollmentNo: row.enrollmentNo,
-            name: row.name,
-            ...(row.email?.trim() ? { email: row.email.trim().toLowerCase() } : {}),
-            ...(row.mobileNumber?.trim() ? { mobileNumber: row.mobileNumber.trim() } : {}),
-          })),
-        }
-      );
-      const result = response.data;
-      setStudents((current) => [
-        ...current,
-        ...result.imported.map((student) => ({
-          id: student.id,
-          name: student.name,
-          enrollmentNo: student.enrollmentNo,
-          saved: true,
-        })),
-      ]);
-      setImportRows((current) => current.map((row) => {
-        const record = result.records.find((item) => item.rowNumber === row.sourceRow);
-        return record
-          ? { ...row, serverStatus: record.status, serverReason: record.reason }
-          : row;
-      }));
-      setImportSummary(result.summary);
-      if (result.imported.length > 0) await onImportComplete();
-    } catch (requestError) {
-      setBulkError(getErrorMessage(requestError, 'Unable to save class or import students.'));
-    } finally {
-      setImporting(false);
-    }
+    const currentYear = new Date().getFullYear();
+    void onSave({
+      collegeName: import.meta.env.VITE_COLLEGE_NAME?.trim() || 'College',
+      branch: branch.trim().toUpperCase(),
+      semester: semester.trim().toUpperCase(),
+      section: section.trim().toUpperCase(),
+      academicYear: `${currentYear}-${currentYear + 1}`,
+      students: students.map(({ name, enrollmentNo }) => ({
+        name: name.trim().toUpperCase(),
+        enrollmentNo: enrollmentNo.trim().toUpperCase(),
+      })),
+    });
   };
-
-  const importableCount = importRows.filter((row, index) => (
-    rowProblems(row, index).length === 0 && row.serverStatus !== 'IMPORTED'
-  )).length;
-  const invalidCount = importRows.filter((row) => {
-    const errors = rowProblems(row, importRows.indexOf(row));
-    if (row.serverStatus === 'INVALID') return true;
-    return errors.some((error) =>
-      !error.toLowerCase().includes('duplicate enrollment number')
-      && !error.toLowerCase().includes('already exists in the database')
-    );
-  }).length;
-  const duplicateCount = importRows.filter((row, index) =>
-    row.serverStatus === 'DUPLICATE'
-    || rowProblems(row, index).some((error) =>
-      error.toLowerCase().includes('duplicate enrollment number')
-      || error.toLowerCase().includes('already exists in the database')
-    )
-  ).length;
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/70 p-3 backdrop-blur-sm sm:p-6">
@@ -816,21 +582,21 @@ function CreateClassModal({
               Classes are available to all teachers.
             </p>
           </div>
-          <Button type="button" variant="outline" size="sm" onClick={onClose}>Close</Button>
+          <Button variant="outline" size="sm" onClick={onClose}>Close</Button>
         </header>
-        <form onSubmit={(event) => void submit(event)} className="space-y-5 p-5">
+        <form onSubmit={submit} className="space-y-5 p-5">
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="space-y-1.5 text-sm font-medium">
               Branch
-              <Input value={branch} onChange={(event) => setBranch(event.target.value.toUpperCase())} required maxLength={120} disabled={Boolean(createdClassId)} />
+              <Input value={branch} onChange={(event) => setBranch(event.target.value.toUpperCase())} required maxLength={120} />
             </label>
             <label className="space-y-1.5 text-sm font-medium">
               Semester
-              <Input value={semester} onChange={(event) => setSemester(event.target.value.toUpperCase())} placeholder="e.g. 5" required maxLength={40} disabled={Boolean(createdClassId)} />
+              <Input value={semester} onChange={(event) => setSemester(event.target.value.toUpperCase())} placeholder="e.g. 5" required maxLength={40} />
             </label>
             <label className="space-y-1.5 text-sm font-medium">
               Section
-              <Input value={section} onChange={(event) => setSection(event.target.value.toUpperCase())} placeholder="e.g. A" required maxLength={40} disabled={Boolean(createdClassId)} />
+              <Input value={section} onChange={(event) => setSection(event.target.value.toUpperCase())} placeholder="e.g. A" required maxLength={40} />
             </label>
           </div>
 
@@ -842,184 +608,29 @@ function CreateClassModal({
                   Add students now, or leave this section empty and add them later.
                 </p>
               </div>
-              <div className="flex flex-wrap gap-2">
-                {!createdClassId && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      const student = {
-                        id: nextStudentId.current++,
-                        name: '',
-                        enrollmentNo: '',
-                      };
-                      setStudents((current) => [...current, student]);
-                    }}
-                  >
-                    <UserPlus className="h-4 w-4" />
-                    Add student
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setBulkOpen((open) => !open)}
-                >
-                  <Upload className="h-4 w-4" />
-                  Bulk Add Students
-                </Button>
-              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const student = {
+                    id: nextStudentId.current++,
+                    name: '',
+                    enrollmentNo: '',
+                  };
+                  setStudents((current) => [...current, student]);
+                }}
+              >
+                <UserPlus className="h-4 w-4" />
+                Add student
+              </Button>
             </div>
-            {createdClassId && (
-              <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm text-emerald-700 dark:text-emerald-300">
-                Class created for {branch}, Semester {semester}, Section {section}. Student import can be retried without creating another class.
-              </p>
-            )}
-            {bulkOpen && (
-              <section className="space-y-3 rounded-xl border border-border bg-muted/20 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h4 className="text-sm font-semibold">Bulk student import</h4>
-                    <p className="text-xs text-muted-foreground">
-                      Required: Enrollment Number and Student Name. Email and Mobile Number are optional.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Button type="button" variant="outline" size="sm" onClick={downloadStudentImportTemplate}>
-                      Download CSV template
-                    </Button>
-                    <Button type="button" variant="outline" size="sm" onClick={downloadStudentImportExcelTemplate}>
-                      Download Excel template
-                    </Button>
-                  </div>
-                </div>
-                <label className="block space-y-1.5 text-xs font-medium">
-                  Upload CSV or Excel file
-                  <Input
-                    type="file"
-                    accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
-                    onChange={(event) => {
-                      void importFile(event.target.files?.[0]);
-                      event.currentTarget.value = '';
-                    }}
-                  />
-                </label>
-                <div className="space-y-2">
-                  <label className="block space-y-1.5 text-xs font-medium">
-                    Or paste CSV/TSV student records
-                    <textarea
-                      value={pasteText}
-                      onChange={(event) => setPasteText(event.target.value)}
-                      rows={4}
-                      placeholder={'Enrollment Number,Student Name,Email,Mobile Number\nSTU001,Example Student,student@example.com,9876543210'}
-                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    />
-                  </label>
-                  <Button type="button" size="sm" variant="outline" onClick={previewPastedRecords}>
-                    Preview pasted records
-                  </Button>
-                </div>
-                {bulkError && <p role="alert" className="text-sm text-destructive">{bulkError}</p>}
-                {importRows.length > 0 && (
-                  <>
-                    <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
-                      <p className="rounded-lg border border-border p-2">Total: <strong>{importRows.length}</strong></p>
-                      <p className="rounded-lg border border-border p-2">Valid: <strong>{importableCount}</strong></p>
-                      <p className="rounded-lg border border-border p-2">Invalid: <strong>{invalidCount}</strong></p>
-                      <p className="rounded-lg border border-border p-2">Duplicates: <strong>{duplicateCount}</strong></p>
-                    </div>
-                    {checkingDuplicates && (
-                      <p className="text-xs text-muted-foreground">Checking enrollment numbers against the database…</p>
-                    )}
-                    <div className="overflow-x-auto rounded-lg border border-border">
-                      <table className="w-full min-w-[760px] text-left text-xs">
-                        <thead className="bg-muted/50 text-muted-foreground">
-                          <tr>
-                            <th className="p-2">Row</th>
-                            <th className="p-2">Enrollment Number</th>
-                            <th className="p-2">Student Name</th>
-                            <th className="p-2">Email</th>
-                            <th className="p-2">Mobile Number</th>
-                            <th className="p-2">Validation</th>
-                            <th className="p-2">Action</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border">
-                          {importRows.map((row, index) => {
-                            const errors = rowProblems(row, index);
-                            const serverError = row.serverStatus === 'FAILED' ? row.serverReason : '';
-                            return (
-                              <tr key={row.id} className={errors.length || serverError ? 'bg-destructive/5' : ''}>
-                                <td className="p-2">{row.sourceRow}</td>
-                                {(['enrollmentNo', 'name', 'email', 'mobileNumber'] as const).map((field) => (
-                                  <td key={field} className="p-2">
-                                    <input
-                                      value={row[field] || ''}
-                                      disabled={row.serverStatus === 'IMPORTED'}
-                                      aria-label={`${field} for row ${row.sourceRow}`}
-                                      onChange={(event) => {
-                                        const value = field === 'enrollmentNo' || field === 'name'
-                                          ? event.target.value.toUpperCase()
-                                          : event.target.value;
-                                        setImportSummary(null);
-                                        setImportRows((current) => current.map((item) =>
-                                          item.id === row.id
-                                            ? { ...item, [field]: value, serverStatus: undefined, serverReason: undefined }
-                                            : item
-                                        ));
-                                      }}
-                                      className="w-full min-w-28 rounded-md border border-border bg-background px-2 py-1.5 text-foreground disabled:opacity-60"
-                                    />
-                                  </td>
-                                ))}
-                                <td className="max-w-56 p-2 text-destructive">
-                                  {[...errors, serverError].filter(Boolean).join(' ')}
-                                  {!errors.length && !serverError && row.serverStatus === 'IMPORTED' && (
-                                    <span className="text-emerald-600 dark:text-emerald-400">Imported</span>
-                                  )}
-                                </td>
-                                <td className="p-2">
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    aria-label={`Remove imported row ${row.sourceRow}`}
-                                    onClick={() => {
-                                      setImportSummary(null);
-                                      setImportRows((current) => current.filter((item) => item.id !== row.id));
-                                    }}
-                                  >
-                                    <Trash2 className="h-4 w-4 text-destructive" />
-                                  </Button>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </>
-                )}
-                {importSummary && (
-                  <div role="status" className="space-y-1 rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm">
-                    <p className="font-semibold">Import summary</p>
-                    <p>Successfully imported: {importSummary.successful}</p>
-                    <p>Duplicate students skipped: {importSummary.duplicatesSkipped}</p>
-                    <p>Invalid records rejected: {importSummary.invalidRejected}</p>
-                    {importSummary.failed > 0 && <p>Failed to save: {importSummary.failed}. Correct or retry these rows.</p>}
-                  </div>
-                )}
-              </section>
-            )}
             {students.map((student, index) => (
               <div key={student.id} className="grid gap-2 rounded-lg border border-border p-3 sm:grid-cols-[1fr_1fr_auto]">
                 <label className="space-y-1 text-xs font-medium">
                   Student name
                   <Input
                     value={student.name}
-                    disabled={Boolean(createdClassId) || student.saved}
                     onChange={(event) =>
                       setStudents((current) =>
                         current.map((item) =>
@@ -1035,7 +646,6 @@ function CreateClassModal({
                   Enrollment number
                   <Input
                     value={student.enrollmentNo}
-                    disabled={Boolean(createdClassId) || student.saved}
                     onChange={(event) =>
                       setStudents((current) =>
                         current.map((item) =>
@@ -1052,7 +662,6 @@ function CreateClassModal({
                   variant="ghost"
                   size="icon"
                   className="self-end text-destructive"
-                  disabled={Boolean(createdClassId) || student.saved}
                   aria-label={`Remove student ${index + 1}`}
                   onClick={() =>
                     setStudents((current) => current.filter((item) => item.id !== student.id))
@@ -1060,25 +669,13 @@ function CreateClassModal({
                 >
                   <Trash2 className="h-4 w-4" />
                 </Button>
-                {(student.email || student.mobileNumber) && (
-                  <p className="text-xs text-muted-foreground sm:col-span-3">
-                    {student.email || 'No email'}{student.mobileNumber ? ` · ${student.mobileNumber}` : ''}
-                  </p>
-                )}
               </div>
             ))}
           </section>
 
           <footer className="flex justify-end gap-2 border-t border-border pt-4">
-            <Button type="button" variant="outline" onClick={onClose}>{createdClassId ? 'Close' : 'Cancel'}</Button>
-            {!createdClassId || importableCount > 0 ? (
-              <Button
-                type="submit"
-                disabled={saving || importing || (importRows.length > 0 && (checkingDuplicates || duplicateCheckFailed))}
-              >
-                {saving ? 'Saving…' : importing ? 'Importing…' : createdClassId ? 'Import students' : 'Save class'}
-              </Button>
-            ) : null}
+            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+            <Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save class'}</Button>
           </footer>
         </form>
       </section>
