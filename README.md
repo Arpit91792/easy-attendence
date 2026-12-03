@@ -46,6 +46,15 @@ npm run dev
 
 `CLIENT_ORIGIN` must contain the exact frontend origin (comma-separated for
 multiple trusted origins). Production authentication cookies require HTTPS.
+For Render deployments, set it to the exact Vercel frontend origin, such as
+`https://your-app.vercel.app`; do not use a wildcard when credentials are enabled.
+In Vercel, set `VITE_API_URL` to the Render API URL ending in `/api` and
+`VITE_SOCKET_URL` to the Render backend origin (for example,
+`https://easy-attendence.onrender.com`). When `VITE_SOCKET_URL` is omitted, the
+frontend derives the Socket.IO origin from `VITE_API_URL`.
+
+The backend root (`/`) returns a simple API liveness response. `/api/health`
+reports server health and whether MongoDB is connected.
 
 To create the initial Super Admin in Atlas, set `LOCAL_ADMIN_EMAIL`,
 `LOCAL_ADMIN_NAME`, and `LOCAL_ADMIN_PASSWORD` in `backend/.env`, then run:

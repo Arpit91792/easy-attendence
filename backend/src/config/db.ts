@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { AcademicClass } from '../models/AcademicClass';
+import { AttendanceQrCodeUse } from '../models/AttendanceQrCodeUse';
 import { AttendanceRecord } from '../models/AttendanceRecord';
 import { AttendanceSession } from '../models/AttendanceSession';
 import { AuditLog } from '../models/AuditLog';
@@ -101,6 +102,7 @@ export async function connectDatabase(): Promise<boolean> {
     await migrateActiveRecordIndexes();
     await Promise.all([
       AcademicClass.createIndexes(),
+      AttendanceQrCodeUse.createIndexes(),
       AttendanceRecord.createIndexes(),
       AttendanceSession.createIndexes(),
       AuditLog.createIndexes(),

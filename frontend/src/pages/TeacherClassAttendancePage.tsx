@@ -538,9 +538,6 @@ export function TeacherClassAttendancePage() {
                     <ExternalLink className="h-4 w-4" /> Open
                   </Button>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  The link and QR contain the same rotating code. Each code can be opened for up to 10 seconds, and students have five minutes to finish check-in after opening. All codes stop when this session ends.
-                </p>
               </div>
               <div className="flex flex-col items-center gap-2 rounded-lg bg-white p-3 text-slate-950">
                 {qrUrl

@@ -398,6 +398,7 @@ export async function getPublicAttendanceSessionHandler(req: Request, res: Respo
     return;
   }
   try {
+    res.setHeader('Cache-Control', 'no-store, private');
     const session = await getPublicSession(sessionId, token.data, qrCode.data);
     const { checkinProof, ...publicSession } = session;
     res.json({

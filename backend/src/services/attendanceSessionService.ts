@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import mongoose, { Types } from 'mongoose';
 import { env } from '../config/env';
 import { AcademicClass, AcademicClassFields } from '../models/AcademicClass';
+import { AttendanceQrCodeUse } from '../models/AttendanceQrCodeUse';
 import { AttendanceRecord } from '../models/AttendanceRecord';
 import { AttendanceSession } from '../models/AttendanceSession';
 import { AuditLog } from '../models/AuditLog';
@@ -77,6 +78,31 @@ function validateQrCode(sessionId: string, publicTokenHash: string, qrCode: stri
   const actual = Buffer.from(signature, 'base64url');
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
     throw new AttendanceWorkflowError('This attendance QR code is invalid.', 403, 'QR_CODE_INVALID');
+  }
+  return timestamp;
+}
+
+async function consumeQrCode(sessionId: string, timestamp: number) {
+  try {
+    await AttendanceQrCodeUse.create({
+      sessionId,
+      timestamp,
+      expiresAt: new Date(timestamp + QR_CODE_MAX_AGE_MS + 1_000),
+    });
+  } catch (error) {
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === 11000
+    ) {
+      throw new AttendanceWorkflowError(
+        'This QR code or link has already been opened. Scan the current code again.',
+        410,
+        'QR_CODE_ALREADY_USED'
+      );
+    }
+    throw error;
   }
 }
 
@@ -407,7 +433,7 @@ export async function setBroadcasterStatus(
 
 export async function getPublicSession(sessionId: string, publicToken: string, qrCode: string) {
   const session = await getActiveSession(sessionId, publicToken);
-  validateQrCode(sessionId, session.publicTokenHash, qrCode);
+  const timestamp = validateQrCode(sessionId, session.publicTokenHash, qrCode);
   const [classRecord, subject, teacher] = await Promise.all([
     AcademicClass.findById(session.classId).select('collegeName branch semester section').lean(),
     Subject.findById(session.subjectId).select('name code').lean(),
@@ -416,6 +442,7 @@ export async function getPublicSession(sessionId: string, publicToken: string, q
   if (!classRecord || !subject || !teacher) {
     throw new AttendanceWorkflowError('Session details are unavailable.', 404, 'SESSION_DETAILS_NOT_FOUND');
   }
+  await consumeQrCode(sessionId, timestamp);
   return {
     checkinProof: createQrCheckinProof(sessionId),
     sessionId,
