@@ -553,6 +553,12 @@ export async function markPresentWithBluetoothHandler(req: Request, res: Respons
     deviceId: z.string().uuid(),
     blePayloadBase64: z.string().min(8).max(128),
     rssi: z.number().int().min(-127).max(20),
+    location: z.object({
+      latitude: z.number(),
+      longitude: z.number(),
+      accuracy: z.number(),
+      timestamp: z.number(),
+    }).optional(),
   }).safeParse(req.body);
   if (!input.success) {
     const identityIssue = input.error.issues.some((issue) => issue.path[0] === 'deviceId');
@@ -574,6 +580,7 @@ export async function markPresentWithBluetoothHandler(req: Request, res: Respons
       deviceId: trustedDeviceId,
       blePayloadBase64: input.data.blePayloadBase64,
       rssi: input.data.rssi,
+      location: input.data.location,
     });
     const io = req.app.get('io') as SocketIOServer | undefined;
     io?.to(`session:${sessionId}:teachers`).emit('attendance:update', record);
@@ -595,6 +602,12 @@ export async function markPresentWithLinkHandler(req: Request, res: Response) {
     checkinProof: z.string().min(45).max(128),
     enrollmentNo: z.string().trim().min(1).max(120),
     deviceId: z.string().uuid(),
+    location: z.object({
+      latitude: z.number(),
+      longitude: z.number(),
+      accuracy: z.number(),
+      timestamp: z.number(),
+    }).optional(),
   }).safeParse(req.body);
   if (!input.success) {
     const identityIssue = input.error.issues.some((issue) => issue.path[0] === 'deviceId');
@@ -615,6 +628,7 @@ export async function markPresentWithLinkHandler(req: Request, res: Response) {
       checkinProof: input.data.checkinProof,
       enrollmentNo: input.data.enrollmentNo,
       deviceId: trustedDeviceId,
+      location: input.data.location,
     });
     const io = req.app.get('io') as SocketIOServer | undefined;
     io?.to(`session:${sessionId}:teachers`).emit('attendance:update', record);

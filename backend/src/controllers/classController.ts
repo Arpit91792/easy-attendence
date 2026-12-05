@@ -11,7 +11,23 @@ import {
   getClassForUser,
   listClassesForUser,
   removeStudentFromClass,
+  updateClassGeofencing,
 } from '../services/classService';
+
+const geofencingSchema = z.object({
+  enabled: z.boolean(),
+  latitude: z.number().finite().min(-90).max(90).optional(),
+  longitude: z.number().finite().min(-180).max(180).optional(),
+  radius: z.number().finite().positive().max(50).default(50),
+}).superRefine((value, context) => {
+  if (value.enabled && (value.latitude === undefined || value.longitude === undefined)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['latitude'],
+      message: 'A location is mandatory when geofencing is enabled.',
+    });
+  }
+});
 
 const studentSchema = z.object({
   enrollmentNo: z.string().trim().toUpperCase().min(1).max(120),
@@ -28,6 +44,7 @@ const createClassSchema = z.object({
   academicYear: z.string().trim().min(4).max(20),
   subjectIds: z.array(z.string().regex(/^[a-f\d]{24}$/i)).max(100).default([]),
   students: z.array(studentSchema).max(1000).default([]),
+  geofencing: geofencingSchema.optional(),
 }).superRefine((input, context) => {
   const enrollments = input.students.map((student) => student.enrollmentNo.toLowerCase());
   if (new Set(enrollments).size !== enrollments.length) {
@@ -170,6 +187,42 @@ export async function addStudentHandler(req: Request, res: Response) {
       return;
     }
     throw error;
+  }
+}
+
+export async function updateClassGeofencingHandler(req: AuthenticatedRequest, res: Response) {
+  if (!req.auth) {
+    res.status(401).json({ success: false, message: 'Authentication required.' });
+    return;
+  }
+  const classId = parseRouteParam(req, res, 'classId', objectIdParamSchema, 'Invalid class ID.');
+  if (!classId) return;
+  const input = geofencingSchema.safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({
+      success: false,
+      message: 'Provide valid geofencing settings.',
+      errors: input.error.flatten().fieldErrors,
+    });
+    return;
+  }
+  try {
+    const updated = await updateClassGeofencing(
+      classId,
+      req.auth.userId,
+      req.auth.role as 'SUPER_ADMIN' | 'TEACHER',
+      input.data
+    );
+    if (!updated) {
+      res.status(404).json({ success: false, message: 'Class not found or not assigned to this teacher.' });
+      return;
+    }
+    res.json({ success: true, class: updated });
+  } catch (error) {
+    res.status(409).json({
+      success: false,
+      message: error instanceof Error ? error.message : 'Unable to update geofencing.',
+    });
   }
 }
 

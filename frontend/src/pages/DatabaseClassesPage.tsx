@@ -11,6 +11,7 @@ import {
   CardTitle,
 } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
+import { GeofenceMap, GeofenceValue } from '@/components/location/GeofenceMap';
 import { api } from '@/lib/api';
 import {
   InstitutionClass,
@@ -27,6 +28,12 @@ interface ClassDraft {
     enrollmentNo: string;
     name: string;
   }>;
+  geofencing: {
+    enabled: boolean;
+    latitude?: number;
+    longitude?: number;
+    radius: number;
+  };
 }
 
 interface StudentFormEntry {
@@ -355,6 +362,11 @@ export function DatabaseClassesPage() {
                     <Badge variant="secondary">
                       {classRecord.totalStudents} {classRecord.totalStudents === 1 ? 'student' : 'students'}
                     </Badge>
+                    <Badge variant={classRecord.geofencing?.enabled ? 'success' : 'secondary'}>
+                      {classRecord.geofencing?.enabled
+                        ? `Geofence: ${classRecord.geofencing.radius || 50} m`
+                        : 'Geofencing disabled'}
+                    </Badge>
                   </div>
                 </div>
                 <div className="flex shrink-0 gap-1">
@@ -584,6 +596,12 @@ function CreateClassModal({
   const [submitError, setSubmitError] = useState('');
   const [checkingEnrollments, setCheckingEnrollments] = useState(false);
   const [generatingStudents, setGeneratingStudents] = useState(false);
+  const [geofencingEnabled, setGeofencingEnabled] = useState(false);
+  const [geofenceLocation, setGeofenceLocation] = useState<GeofenceValue>({
+    latitude: null,
+    longitude: null,
+    radius: 50,
+  });
   const nextStudentId = useRef(0);
 
   const isBusy = saving || checkingEnrollments || generatingStudents;
@@ -701,6 +719,14 @@ function CreateClassModal({
     setSubmitError('');
     setStudentValidationErrors([]);
 
+    if (
+      geofencingEnabled &&
+      (geofenceLocation.latitude === null || geofenceLocation.longitude === null)
+    ) {
+      setSubmitError('Select a geofence location before saving the class.');
+      return;
+    }
+
     const validationErrors: string[] = [];
     const enrollmentPositions = new Map<string, number[]>();
     students.forEach((student, index) => {
@@ -769,6 +795,16 @@ function CreateClassModal({
           name: name.trim().toUpperCase(),
           enrollmentNo: enrollmentNo.trim().toUpperCase(),
         })),
+        geofencing: {
+          enabled: geofencingEnabled,
+          ...(geofencingEnabled
+            ? {
+                latitude: geofenceLocation.latitude as number,
+                longitude: geofenceLocation.longitude as number,
+                radius: 50,
+              }
+            : { radius: 50 }),
+        },
       });
     } catch (requestError) {
       setSubmitError(getErrorMessage(requestError, 'Unable to save class.'));
@@ -807,6 +843,49 @@ function CreateClassModal({
               <Input value={section} onChange={(event) => setSection(event.target.value.toUpperCase())} placeholder="e.g. A" required maxLength={40} disabled={isBusy} />
             </label>
           </div>
+
+          <section className="space-y-3 border-t border-border pt-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-sm font-semibold">Location & GPS Geofencing</h3>
+                <p className="text-xs text-muted-foreground">
+                  Limit QR attendance to the selected class location. The maximum radius is 50 metres.
+                </p>
+              </div>
+              <label className="flex shrink-0 items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  checked={geofencingEnabled}
+                  onChange={(event) => setGeofencingEnabled(event.target.checked)}
+                  disabled={isBusy}
+                  className="h-4 w-4 rounded border-input"
+                />
+                Enable geofencing
+              </label>
+            </div>
+            {geofencingEnabled && (
+              <div className="space-y-3 rounded-lg border border-border p-3">
+                <GeofenceMap
+                  value={geofenceLocation}
+                  onChange={(next) => setGeofenceLocation({ ...next, radius: 50 })}
+                />
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <label className="space-y-1 text-xs font-medium">
+                    Latitude
+                    <Input value={geofenceLocation.latitude?.toFixed(6) ?? ''} readOnly placeholder="Not selected" />
+                  </label>
+                  <label className="space-y-1 text-xs font-medium">
+                    Longitude
+                    <Input value={geofenceLocation.longitude?.toFixed(6) ?? ''} readOnly placeholder="Not selected" />
+                  </label>
+                  <label className="space-y-1 text-xs font-medium">
+                    Geofence radius
+                    <Input value="50 metres" readOnly />
+                  </label>
+                </div>
+              </div>
+            )}
+          </section>
 
           <section className="space-y-3 border-t border-border pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">

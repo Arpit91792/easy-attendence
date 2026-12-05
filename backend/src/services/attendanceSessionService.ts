@@ -12,6 +12,11 @@ import { Subject, SubjectFields } from '../models/Subject';
 import { User, UserFields } from '../models/User';
 import { classifyAttendanceConflict } from './attendanceConflict';
 import { hashAttendanceDeviceId } from './attendanceDeviceIdentity';
+import {
+  calculateDistanceMeters,
+  StudentLocationInput,
+  validateLocationInput,
+} from './geofencingService';
 
 type PopulatedClass = Pick<
   AcademicClassFields,
@@ -173,6 +178,88 @@ function activeSessionError() {
     410,
     'SESSION_CLOSED'
   );
+}
+
+async function verifyGeofence(
+  classId: Types.ObjectId,
+  studentId: Types.ObjectId,
+  location?: StudentLocationInput
+) {
+  const classRecord = await AcademicClass.findById(classId).select('geofencing').lean();
+  const geofencing = classRecord?.geofencing;
+  if (!geofencing?.enabled) {
+    return { enabled: false, verified: true, verifiedAt: new Date(), distanceInMeters: undefined, accuracyInMeters: undefined };
+  }
+  if (
+    typeof geofencing.latitude !== 'number' ||
+    typeof geofencing.longitude !== 'number' ||
+    typeof geofencing.radius !== 'number'
+  ) {
+    await AuditLog.create({
+      actorId: studentId,
+      action: 'LOCATION_VERIFICATION_FAILED',
+      entityType: 'AttendanceSession',
+      entityId: String(classId),
+      reason: 'INVALID_CLASS_LOCATION',
+      details: { enabled: true },
+    });
+    throw new AttendanceWorkflowError('Location verification is unavailable for this class.', 500, 'INVALID_CLASS_LOCATION');
+  }
+  if (!location) {
+    throw new AttendanceWorkflowError('Current GPS location is required.', 400, 'LOCATION_REQUIRED');
+  }
+  const validationFailure = validateLocationInput(
+    location,
+    env.GPS_LOCATION_MAX_AGE_MS,
+    env.MAX_GPS_ACCURACY_METERS
+  );
+  if (validationFailure) {
+    await AuditLog.create({
+      actorId: studentId,
+      action: 'LOCATION_VERIFICATION_FAILED',
+      entityType: 'AttendanceSession',
+      entityId: String(classId),
+      reason: validationFailure,
+      details: { accuracyInMeters: location.accuracy },
+    });
+    const messages: Record<string, string> = {
+      INVALID_LOCATION: 'The submitted GPS coordinates are invalid.',
+      INVALID_LOCATION_ACCURACY: 'The reported GPS accuracy is invalid.',
+      INVALID_LOCATION_TIMESTAMP: 'The GPS location timestamp is invalid.',
+      STALE_LOCATION: 'Your GPS location is stale. Please retry location access.',
+      POOR_GPS_ACCURACY: 'Your GPS accuracy is insufficient. Please move to an open area and retry.',
+    };
+    throw new AttendanceWorkflowError(messages[validationFailure], 400, validationFailure);
+  }
+  const distance = calculateDistanceMeters(
+    geofencing.latitude,
+    geofencing.longitude,
+    location.latitude,
+    location.longitude
+  );
+  if (distance > geofencing.radius) {
+    await AuditLog.create({
+      actorId: studentId,
+      action: 'LOCATION_VERIFICATION_FAILED',
+      entityType: 'AttendanceSession',
+      entityId: String(classId),
+      reason: 'OUTSIDE_GEOFENCE',
+      details: { distanceInMeters: Math.round(distance * 10) / 10, accuracyInMeters: location.accuracy },
+    });
+    throw new AttendanceWorkflowError(
+      'You are outside the allowed attendance location.',
+      403,
+      'OUTSIDE_GEOFENCE',
+      { distanceInMeters: Math.round(distance * 10) / 10, radiusInMeters: geofencing.radius }
+    );
+  }
+  return {
+    enabled: true,
+    verified: true,
+    distanceInMeters: Math.round(distance * 10) / 10,
+    accuracyInMeters: location.accuracy,
+    verifiedAt: new Date(),
+  };
 }
 
 function populatedField(value: unknown, key: string) {
@@ -482,7 +569,7 @@ export async function getPublicSession(
   });
   timestamp = validateQrCode(sessionId, session.publicTokenHash, qrCode);
   const [classRecord, subject, teacher] = await Promise.all([
-    AcademicClass.findById(session.classId).select('collegeName branch semester section').lean(),
+    AcademicClass.findById(session.classId).select('collegeName branch semester section geofencing').lean(),
     Subject.findById(session.subjectId).select('name code').lean(),
     User.findById(session.teacherId).select('name').lean(),
   ]);
@@ -509,6 +596,12 @@ export async function getPublicSession(
       startedAt: session.startedAt,
       expiresAt: session.expiresAt,
       broadcasterStatus: session.broadcasterStatus,
+      geofencing: {
+        enabled: Boolean(classRecord.geofencing?.enabled),
+        radius: classRecord.geofencing?.radius ?? 50,
+        latitude: classRecord.geofencing?.latitude,
+        longitude: classRecord.geofencing?.longitude,
+      },
     };
   }
   await consumeQrCode(sessionId, timestamp, deviceId);
@@ -528,6 +621,12 @@ export async function getPublicSession(
     startedAt: session.startedAt,
     expiresAt: session.expiresAt,
     broadcasterStatus: session.broadcasterStatus,
+    geofencing: {
+      enabled: Boolean(classRecord.geofencing?.enabled),
+      radius: classRecord.geofencing?.radius ?? 50,
+      latitude: classRecord.geofencing?.latitude,
+      longitude: classRecord.geofencing?.longitude,
+    },
   };
 }
 
@@ -631,6 +730,7 @@ export async function markPresentWithBluetooth(input: {
   deviceId: string;
   blePayloadBase64: string;
   rssi: number;
+  location?: StudentLocationInput;
 }) {
   const session = await getActiveSession(input.sessionId, input.publicToken);
   if (session.broadcasterStatus !== 'BROADCASTING') {
@@ -662,6 +762,7 @@ export async function markPresentWithBluetooth(input: {
     );
   }
   const student = await findEnrolledStudent(session.classId, input.enrollmentNo);
+  const locationVerification = await verifyGeofence(session.classId, student._id, input.location);
   const dbSession = await mongoose.startSession();
   let recordId: Types.ObjectId | null = null;
   try {
@@ -748,6 +849,7 @@ export async function markPresentWithBluetooth(input: {
             bluetoothVerified: true,
             rssi: input.rssi,
             markedAt: new Date(),
+            locationVerification,
           }],
         { session: dbSession }
       );
@@ -837,10 +939,12 @@ export async function markPresentWithLink(input: {
   checkinProof: string;
   enrollmentNo: string;
   deviceId: string;
+  location?: StudentLocationInput;
 }) {
   const session = await getActiveSession(input.sessionId, input.publicToken);
   validateQrCheckinProof(input.sessionId, input.checkinProof);
   const student = await findEnrolledStudent(session.classId, input.enrollmentNo);
+  const locationVerification = await verifyGeofence(session.classId, student._id, input.location);
   let recordId: Types.ObjectId | null = null;
   const dbSession = await mongoose.startSession();
   try {
@@ -925,6 +1029,7 @@ export async function markPresentWithLink(input: {
             status: 'PRESENT',
             bluetoothVerified: false,
             markedAt: new Date(),
+            locationVerification,
           }],
         { session: dbSession }
       );

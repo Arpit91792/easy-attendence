@@ -2,6 +2,15 @@ import { Model, model, models, Schema, Types } from 'mongoose';
 
 export type AttendanceStatus = 'PRESENT' | 'ABSENT';
 
+export interface LocationVerification {
+  enabled: boolean;
+  verified: boolean;
+  distanceInMeters?: number;
+  accuracyInMeters?: number;
+  verifiedAt?: Date;
+  failureReason?: string;
+}
+
 export interface AttendanceRecordFields {
   sessionId: string;
   studentId: Types.ObjectId;
@@ -13,6 +22,7 @@ export interface AttendanceRecordFields {
   bluetoothVerified: boolean;
   rssi?: number;
   markedAt?: Date;
+  locationVerification?: LocationVerification;
 }
 
 const attendanceRecordSchema = new Schema<AttendanceRecordFields>(
@@ -27,6 +37,14 @@ const attendanceRecordSchema = new Schema<AttendanceRecordFields>(
     bluetoothVerified: { type: Boolean, required: true, default: false },
     rssi: { type: Number, min: -127, max: 20 },
     markedAt: { type: Date },
+    locationVerification: {
+      enabled: { type: Boolean, required: true, default: false },
+      verified: { type: Boolean, required: true, default: false },
+      distanceInMeters: { type: Number, min: 0 },
+      accuracyInMeters: { type: Number, min: 0 },
+      verifiedAt: { type: Date },
+      failureReason: { type: String, trim: true, maxlength: 500 },
+    },
   },
   { timestamps: true }
 );

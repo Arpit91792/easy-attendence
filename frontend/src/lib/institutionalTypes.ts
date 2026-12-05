@@ -36,4 +36,10 @@ export interface InstitutionClass {
   students?: InstitutionStudent[];
   isActive: boolean;
   createdAt: string;
+  geofencing?: {
+    enabled: boolean;
+    latitude?: number;
+    longitude?: number;
+    radius: number;
+  };
 }

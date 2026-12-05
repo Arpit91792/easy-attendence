@@ -4,6 +4,7 @@ import { Enrollment } from '../models/Enrollment';
 import { Student, StudentFields } from '../models/Student';
 import { Subject, SubjectFields } from '../models/Subject';
 import { User, UserFields } from '../models/User';
+import { AttendanceSession } from '../models/AttendanceSession';
 
 type PopulatedTeacher = Pick<UserFields, 'name' | 'email' | 'role'> & {
   _id: Types.ObjectId;
@@ -37,6 +38,12 @@ export interface NewClassInput {
   teacherIds: string[];
   subjectIds: string[];
   students: NewClassStudent[];
+  geofencing?: {
+    enabled: boolean;
+    latitude?: number;
+    longitude?: number;
+    radius: number;
+  };
 }
 
 function objectFields(value: unknown): Record<string, unknown> | null {
@@ -88,6 +95,14 @@ function classOutput(
     subjects,
     totalStudents,
     isActive: classRecord.isActive,
+    geofencing: classRecord.geofencing
+      ? {
+          enabled: Boolean(classRecord.geofencing.enabled),
+          latitude: classRecord.geofencing.latitude,
+          longitude: classRecord.geofencing.longitude,
+          radius: classRecord.geofencing.radius ?? 50,
+        }
+      : { enabled: false, radius: 50 },
     createdAt: classRecord.createdAt,
   };
 }
@@ -215,6 +230,7 @@ export async function createClass(input: NewClassInput, createdBy: string) {
             subjectIds,
             createdBy: new Types.ObjectId(createdBy),
             isActive: true,
+            geofencing: input.geofencing,
           }],
         { session: dbSession }
       );
@@ -281,6 +297,42 @@ export async function addStudentToClass(classId: string, input: NewClassStudent)
     await dbSession.endSession();
   }
   return studentId ? String(studentId) : null;
+}
+
+export async function updateClassGeofencing(
+  classId: string,
+  actorId: string,
+  actorRole: 'SUPER_ADMIN' | 'TEACHER',
+  geofencing: { enabled: boolean; latitude?: number; longitude?: number; radius: number }
+) {
+  if (!Types.ObjectId.isValid(classId)) return null;
+  const filter: Record<string, unknown> = { _id: classId, isActive: true };
+  if (actorRole === 'TEACHER') {
+    filter.teacherIds = new Types.ObjectId(actorId);
+  }
+  const classRecord = await AcademicClass.findOne(filter);
+  if (!classRecord) return null;
+
+  const activeSession = await AttendanceSession.exists({
+    classId: classRecord._id,
+    status: 'ACTIVE',
+    expiresAt: { $gt: new Date() },
+  });
+  if (activeSession) {
+    throw new Error('Geofence settings cannot be changed while an attendance session is active.');
+  }
+
+  const now = new Date();
+  classRecord.geofencing = {
+    enabled: geofencing.enabled,
+    latitude: geofencing.enabled ? geofencing.latitude : undefined,
+    longitude: geofencing.enabled ? geofencing.longitude : undefined,
+    radius: geofencing.enabled ? geofencing.radius : 50,
+    createdAt: classRecord.geofencing?.createdAt || now,
+    updatedAt: now,
+  };
+  await classRecord.save();
+  return classOutput(classRecord, await Enrollment.countDocuments({ classId: classRecord._id, isActive: true }));
 }
 
 export async function removeStudentFromClass(classId: string, studentId: string) {

@@ -20,6 +20,8 @@ const envSchema = z.object({
   BCRYPT_ROUNDS: z.coerce.number().int().min(8).max(14).default(12),
   BLE_SERVICE_UUID: z.string().default('7b9e4c10-4b2a-4d3e-9a8f-1c2d3e4f5a6b'),
   DEFAULT_RSSI_THRESHOLD: z.coerce.number().int().default(-75),
+  MAX_GPS_ACCURACY_METERS: z.coerce.number().positive().default(30),
+  GPS_LOCATION_MAX_AGE_MS: z.coerce.number().int().positive().default(120000),
 });
 
 const parsed = envSchema.safeParse(process.env);

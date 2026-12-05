@@ -1,5 +1,14 @@
 import { Model, model, models, Schema, Types } from 'mongoose';
 
+export interface ClassGeofencing {
+  enabled: boolean;
+  latitude?: number;
+  longitude?: number;
+  radius: number;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
 export interface AcademicClassFields {
   collegeName: string;
   branch: string;
@@ -10,6 +19,7 @@ export interface AcademicClassFields {
   subjectIds: Types.ObjectId[];
   createdBy: Types.ObjectId;
   isActive: boolean;
+  geofencing: ClassGeofencing;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -25,6 +35,14 @@ const academicClassSchema = new Schema<AcademicClassFields>(
     subjectIds: [{ type: Schema.Types.ObjectId, ref: 'Subject' }],
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     isActive: { type: Boolean, default: true, required: true },
+    geofencing: {
+      enabled: { type: Boolean, default: false, required: true },
+      latitude: { type: Number, min: -90, max: 90 },
+      longitude: { type: Number, min: -180, max: 180 },
+      radius: { type: Number, default: 50, min: 0.01, max: 50 },
+      createdAt: { type: Date },
+      updatedAt: { type: Date },
+    },
   },
   { timestamps: true }
 );

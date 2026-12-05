@@ -7,6 +7,7 @@ import {
   getClassHandler,
   listClassesHandler,
   removeStudentHandler,
+  updateClassGeofencingHandler,
 } from '../controllers/classController';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { requireDatabase } from '../middleware/requireDatabase';
@@ -21,8 +22,13 @@ router.post(
   requireRole('SUPER_ADMIN'),
   asyncHandler(checkEnrollmentNumbersHandler)
 );
-router.post('/', requireRole('SUPER_ADMIN'), asyncHandler(createClassHandler));
+router.post('/', requireRole('SUPER_ADMIN', 'TEACHER'), asyncHandler(createClassHandler));
 router.get('/:classId', asyncHandler(getClassHandler));
+router.patch(
+  '/:classId/geofence',
+  requireRole('SUPER_ADMIN', 'TEACHER'),
+  asyncHandler(updateClassGeofencingHandler)
+);
 router.post('/:classId/students', requireRole('SUPER_ADMIN'), asyncHandler(addStudentHandler));
 router.delete(
   '/:classId/students/:studentId',

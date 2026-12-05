@@ -28,6 +28,19 @@ interface PublicSession {
   teacherName: string;
   startedAt: string;
   expiresAt: string;
+  geofencing?: {
+    enabled: boolean;
+    radius: number;
+    latitude?: number;
+    longitude?: number;
+  };
+}
+
+interface StudentLocation {
+  latitude: number;
+  longitude: number;
+  accuracy: number;
+  timestamp: number;
 }
 
 interface VerifiedStudent {
@@ -102,7 +115,23 @@ function attendanceErrorMessage(error: unknown, fallback: string) {
   if (code === 'DEVICE_IDENTITY_REQUIRED' || code === 'DEVICE_IDENTITY_MISMATCH') {
     return 'Your attendance browser identity is unavailable. Use the browser profile where you previously opened this link.';
   }
+  if (code === 'OUTSIDE_GEOFENCE') return 'You are outside the permitted attendance area.';
+  if (code === 'POOR_GPS_ACCURACY') return 'Your GPS accuracy is insufficient. Please move to an open area and retry.';
+  if (code === 'STALE_LOCATION') return 'Your GPS location is stale. Please retry location access.';
+  if (code === 'LOCATION_REQUIRED') return 'Location permission is required to mark attendance for this class.';
   return errorMessage(error, fallback);
+}
+
+function distanceMeters(latitude1: number, longitude1: number, latitude2: number, longitude2: number) {
+  const toRadians = (value: number) => value * Math.PI / 180;
+  const dLat = toRadians(latitude2 - latitude1);
+  const dLon = toRadians(longitude2 - longitude1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRadians(latitude1)) *
+    Math.cos(toRadians(latitude2)) *
+    Math.sin(dLon / 2) ** 2;
+  return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 export function StudentAttendancePage() {
@@ -134,6 +163,9 @@ export function StudentAttendancePage() {
   const [statusMessage, setStatusMessage] = useState('');
   const [secondsRemaining, setSecondsRemaining] = useState(0);
   const [sessionClosed, setSessionClosed] = useState(false);
+  const [location, setLocation] = useState<StudentLocation | null>(null);
+  const [locationStatus, setLocationStatus] = useState('');
+  const [requestingLocation, setRequestingLocation] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -389,6 +421,44 @@ export function StudentAttendancePage() {
     return storage.deviceId;
   };
 
+  const requestLocation = () => {
+    if (!navigator.geolocation) {
+      setLocationStatus('GPS unavailable: this browser does not support location detection.');
+      return;
+    }
+    setRequestingLocation(true);
+    setLocationStatus('Getting your current location...');
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setLocation({
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          accuracy: position.coords.accuracy,
+          timestamp: position.timestamp,
+        });
+        setLocationStatus(`GPS accuracy: ${Math.round(position.coords.accuracy)} metres`);
+        setRequestingLocation(false);
+      },
+      (error) => {
+        setRequestingLocation(false);
+        if (error.code === error.PERMISSION_DENIED) {
+          setLocationStatus('Location permission is required. Enable location permission in Chrome settings and retry.');
+        } else if (error.code === error.TIMEOUT) {
+          setLocationStatus('Location detection timed out. Move near a window or enable GPS and retry.');
+        } else {
+          setLocationStatus('Unable to detect your current location. Please enable GPS and retry.');
+        }
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  };
+
+  useEffect(() => {
+    if (student && session?.geofencing?.enabled && !location && !requestingLocation) {
+      requestLocation();
+    }
+  }, [student, session]);
+
   const verifyEnrollment = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (chromeAllowed !== true || !hasAttendanceQr) return;
@@ -462,6 +532,7 @@ export function StudentAttendancePage() {
           checkinProof,
           enrollmentNo: student.enrollmentNo,
           deviceId: persistentDeviceId,
+          ...(session.geofencing?.enabled && location ? { location } : {}),
         }
       );
       setMarkedStudent(student);
@@ -688,9 +759,56 @@ export function StudentAttendancePage() {
                     Enrollment verified · {student.name}
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    This check-in validates the current QR scan and your enrollment. It does not verify Bluetooth or physical location.
+                    This check-in validates the current QR scan and enrollment. When geofencing is enabled, it also verifies your browser-reported GPS location; GPS cannot prove physical presence perfectly.
                   </p>
-                  <Button className="w-full" onClick={() => void markWithLink()} disabled={!deviceId || marking || secondsRemaining <= 0}>
+                  {session?.geofencing?.enabled && (
+                    <div className="space-y-2 rounded-lg border border-border bg-background p-3 text-xs">
+                      <p className="font-semibold">GPS Location Verification</p>
+                      <p>{locationStatus || 'Location permission is required before attendance can be marked.'}</p>
+                      {location && session.geofencing.latitude !== undefined && session.geofencing.longitude !== undefined && (
+                        (() => {
+                          const distance = distanceMeters(
+                            location.latitude,
+                            location.longitude,
+                            session.geofencing.latitude as number,
+                            session.geofencing.longitude as number
+                          );
+                          const inside = distance <= session.geofencing.radius && location.accuracy <= 30;
+                          return (
+                            <>
+                              <p className={inside ? 'font-semibold text-emerald-600' : 'font-semibold text-destructive'}>
+                                {inside ? 'Location Verified — You are within the allowed attendance area.' : 'Outside Attendance Area — You are outside the permitted attendance zone.'}
+                              </p>
+                              <p>Distance from class: {Math.round(distance)} metres</p>
+                            </>
+                          );
+                        })()
+                      )}
+                      <p>Geofence radius: {session.geofencing.radius} metres</p>
+                      {location && location.accuracy > 30 && (
+                        <p className="text-destructive">Your GPS accuracy is insufficient. Please move to an open area and retry.</p>
+                      )}
+                      <Button type="button" variant="outline" size="sm" onClick={requestLocation} disabled={requestingLocation}>
+                        {requestingLocation ? 'Getting location…' : 'Retry Location'}
+                      </Button>
+                    </div>
+                  )}
+                  <Button
+                    className="w-full"
+                    onClick={() => void markWithLink()}
+                    disabled={
+                      !deviceId ||
+                      marking ||
+                      secondsRemaining <= 0 ||
+                      (session?.geofencing?.enabled === true &&
+                        (!location ||
+                          location.accuracy > 30 ||
+                          session.geofencing.latitude === undefined ||
+                          session.geofencing.longitude === undefined ||
+                          distanceMeters(location.latitude, location.longitude, session.geofencing.latitude, session.geofencing.longitude) >
+                            session.geofencing.radius))
+                    }
+                  >
                     {marking ? 'Marking attendance…' : 'Mark attendance'}
                   </Button>
                 </div>

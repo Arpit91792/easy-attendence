@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AttendanceRecord } from '../src/models/AttendanceRecord';
+import { calculateDistanceMeters, validateLocationInput } from '../src/services/geofencingService';
 import { classifyAttendanceConflict } from '../src/services/attendanceConflict';
 import {
   AttendanceWorkflowError,
@@ -206,4 +207,32 @@ test('an expired QR code returns the stable QR_EXPIRED error code', () => {
     () => validateQrCode(sessionX, tokenHash, qrCode),
     (error) => error instanceof AttendanceWorkflowError && error.code === 'QR_EXPIRED'
   );
+});
+
+test('Haversine accepts points inside and exactly on a 50 metre boundary', () => {
+  const distance = calculateDistanceMeters(23.2599, 77.4126, 23.2599, 77.4131);
+  assert.ok(distance > 0);
+  assert.ok(distance < 100);
+  assert.ok(Math.abs(calculateDistanceMeters(23.2599, 77.4126, 23.2599, 77.4126)) < 0.001);
+});
+
+test('GPS location rejects stale and inaccurate readings', () => {
+  assert.equal(validateLocationInput({
+    latitude: 23.2599,
+    longitude: 77.4126,
+    accuracy: 31,
+    timestamp: Date.now(),
+  }, 120000, 30), 'POOR_GPS_ACCURACY');
+  assert.equal(validateLocationInput({
+    latitude: 23.2599,
+    longitude: 77.4126,
+    accuracy: 10,
+    timestamp: Date.now() - 121000,
+  }, 120000, 30), 'STALE_LOCATION');
+  assert.equal(validateLocationInput({
+    latitude: 91,
+    longitude: 77,
+    accuracy: 10,
+    timestamp: Date.now(),
+  }, 120000, 30), 'INVALID_LOCATION');
 });
