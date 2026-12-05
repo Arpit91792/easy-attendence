@@ -29,6 +29,7 @@ import {
   setBroadcasterStatus,
   updateTeacherAttendanceRecord,
   verifyStudentForSession,
+  verifyStudentLocation,
 } from '../services/attendanceSessionService';
 import {
   ATTENDANCE_DEVICE_COOKIE,
@@ -537,6 +538,47 @@ export async function verifyStudentEnrollmentHandler(req: Request, res: Response
     res.json({
       success: true,
       student: result,
+    });
+  } catch (error) {
+    if (respondWithWorkflowError(error, res)) return;
+    throw error;
+  }
+}
+
+export async function verifyStudentLocationHandler(req: Request, res: Response) {
+  const sessionId = parseSessionId(req, res);
+  if (!sessionId) return;
+  const input = z.object({
+    token: z.string().min(32).max(256),
+    checkinProof: z.string().min(45).max(128),
+    enrollmentNo: z.string().trim().min(1).max(120),
+    deviceId: z.string().uuid(),
+    location: z.object({
+      latitude: z.number(),
+      longitude: z.number(),
+      accuracy: z.number(),
+      timestamp: z.number(),
+    }),
+  }).safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({ success: false, message: 'Provide valid GPS location data.' });
+    return;
+  }
+  try {
+    const trustedDeviceId = trustedAttendanceDeviceId(req, res, sessionId, input.data.deviceId, false);
+    const verification = await verifyStudentLocation({
+      sessionId,
+      publicToken: input.data.token,
+      checkinProof: input.data.checkinProof,
+      enrollmentNo: input.data.enrollmentNo,
+      deviceId: trustedDeviceId,
+      location: input.data.location,
+    });
+    res.json({
+      success: true,
+      eligible: true,
+      distanceInMeters: verification.distanceInMeters,
+      accuracyInMeters: verification.accuracyInMeters,
     });
   } catch (error) {
     if (respondWithWorkflowError(error, res)) return;

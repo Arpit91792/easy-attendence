@@ -19,6 +19,7 @@ import {
   setBroadcasterStatusHandler,
   updateTeacherAttendanceRecordHandler,
   verifyStudentEnrollmentHandler,
+  verifyStudentLocationHandler,
 } from '../controllers/attendanceSessionController';
 import {
   getClassAttendanceHandler,
@@ -41,6 +42,11 @@ router.post(
   '/sessions/:sessionId/enrollment',
   requireDatabase,
   asyncHandler(verifyStudentEnrollmentHandler)
+);
+router.post(
+  '/sessions/:sessionId/verify-location',
+  requireDatabase,
+  asyncHandler(verifyStudentLocationHandler)
 );
 router.post(
   '/sessions/:sessionId/mark',

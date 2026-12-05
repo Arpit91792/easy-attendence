@@ -180,7 +180,7 @@ function activeSessionError() {
   );
 }
 
-async function verifyGeofence(
+export async function verifyGeofence(
   classId: Types.ObjectId,
   studentId: Types.ObjectId,
   location?: StudentLocationInput
@@ -599,8 +599,6 @@ export async function getPublicSession(
       geofencing: {
         enabled: Boolean(classRecord.geofencing?.enabled),
         radius: classRecord.geofencing?.radius ?? 50,
-        latitude: classRecord.geofencing?.latitude,
-        longitude: classRecord.geofencing?.longitude,
       },
     };
   }
@@ -624,8 +622,6 @@ export async function getPublicSession(
     geofencing: {
       enabled: Boolean(classRecord.geofencing?.enabled),
       radius: classRecord.geofencing?.radius ?? 50,
-      latitude: classRecord.geofencing?.latitude,
-      longitude: classRecord.geofencing?.longitude,
     },
   };
 }
@@ -721,6 +717,31 @@ export async function verifyStudentForSession(
     rollNumber: student.rollNumber,
     sessionId,
   };
+}
+
+export async function verifyStudentLocation(input: {
+  sessionId: string;
+  publicToken: string;
+  checkinProof: string;
+  enrollmentNo: string;
+  deviceId: string;
+  location: StudentLocationInput;
+}) {
+  const session = await getActiveSession(input.sessionId, input.publicToken);
+  validateQrCheckinProof(input.sessionId, input.checkinProof);
+  const student = await findEnrolledStudent(session.classId, input.enrollmentNo);
+  const trustedDeviceRecord = await AttendanceRecord.findOne({
+    sessionId: input.sessionId,
+    studentId: student._id,
+  }).select('_id').lean();
+  if (trustedDeviceRecord) {
+    throw new AttendanceWorkflowError(
+      'Your attendance has already been recorded for this session.',
+      409,
+      'STUDENT_ALREADY_MARKED'
+    );
+  }
+  return verifyGeofence(session.classId, student._id, input.location);
 }
 
 export async function markPresentWithBluetooth(input: {
