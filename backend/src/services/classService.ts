@@ -299,6 +299,109 @@ export async function addStudentToClass(classId: string, input: NewClassStudent)
   return studentId ? String(studentId) : null;
 }
 
+export async function updateClass(
+  classId: string,
+  actorId: string,
+  actorRole: 'SUPER_ADMIN' | 'TEACHER',
+  input: {
+    collegeName?: string;
+    branch?: string;
+    semester?: string;
+    section?: string;
+    academicYear?: string;
+    subjectIds?: string[];
+    geofencing?: {
+      enabled: boolean;
+      latitude?: number;
+      longitude?: number;
+      radius: number;
+    };
+  }
+) {
+  if (!Types.ObjectId.isValid(classId)) return null;
+  const filter: Record<string, unknown> = { _id: classId, isActive: true };
+  if (actorRole === 'TEACHER') {
+    filter.teacherIds = new Types.ObjectId(actorId);
+  }
+  const classRecord = await AcademicClass.findOne(filter);
+  if (!classRecord) return null;
+
+  if (input.subjectIds) {
+    const subjectIds = input.subjectIds.map((id) => new Types.ObjectId(id));
+    const branch = input.branch ?? classRecord.branch;
+    const semester = input.semester ?? classRecord.semester;
+    const academicYear = input.academicYear ?? classRecord.academicYear;
+    const validSubjects = await Subject.countDocuments({
+      _id: { $in: subjectIds },
+      branch,
+      semester,
+      academicYear,
+      isActive: true,
+    });
+    if (validSubjects !== new Set(input.subjectIds).size) {
+      throw new Error('One or more selected subjects do not match this class.');
+    }
+  }
+
+  const geofencingChanged = input.geofencing
+    ? Boolean(classRecord.geofencing?.enabled) !== input.geofencing.enabled ||
+      (classRecord.geofencing?.latitude ?? null) !== (input.geofencing.latitude ?? null) ||
+      (classRecord.geofencing?.longitude ?? null) !== (input.geofencing.longitude ?? null) ||
+      (classRecord.geofencing?.radius ?? 50) !== input.geofencing.radius
+    : false;
+  if (geofencingChanged) {
+    const activeSession = await AttendanceSession.exists({
+      classId: classRecord._id,
+      status: 'ACTIVE',
+      expiresAt: { $gt: new Date() },
+    });
+    if (activeSession) {
+      throw new Error('Location or geofence changes require confirmation while an attendance session is active.');
+    }
+  }
+
+  const next = {
+    ...(input.collegeName !== undefined ? { collegeName: input.collegeName } : {}),
+    ...(input.branch !== undefined ? { branch: input.branch } : {}),
+    ...(input.semester !== undefined ? { semester: input.semester } : {}),
+    ...(input.section !== undefined ? { section: input.section } : {}),
+    ...(input.academicYear !== undefined ? { academicYear: input.academicYear } : {}),
+    ...(input.subjectIds
+      ? { subjectIds: input.subjectIds.map((id) => new Types.ObjectId(id)) }
+      : {}),
+  };
+
+  const duplicate = await AcademicClass.exists({
+    _id: { $ne: classRecord._id },
+    isActive: true,
+    branch: next.branch ?? classRecord.branch,
+    semester: next.semester ?? classRecord.semester,
+    section: next.section ?? classRecord.section,
+    academicYear: next.academicYear ?? classRecord.academicYear,
+  });
+  if (duplicate) {
+    throw new Error('Another active class already uses this branch, semester, section, and academic year.');
+  }
+
+  Object.assign(classRecord, next);
+  if (input.geofencing) {
+    const now = new Date();
+    classRecord.geofencing = {
+      enabled: input.geofencing.enabled,
+      latitude: input.geofencing.enabled ? input.geofencing.latitude : undefined,
+      longitude: input.geofencing.enabled ? input.geofencing.longitude : undefined,
+      radius: input.geofencing.enabled ? input.geofencing.radius : 50,
+      createdAt: classRecord.geofencing?.createdAt || now,
+      updatedAt: now,
+    };
+  }
+  await classRecord.save();
+  return classOutput(
+    classRecord,
+    await Enrollment.countDocuments({ classId: classRecord._id, isActive: true })
+  );
+}
+
 export async function updateClassGeofencing(
   classId: string,
   actorId: string,

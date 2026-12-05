@@ -41,7 +41,7 @@ export function App() {
               <Route
                 path="/classes"
                 element={
-                  <ProtectedRoute roles={['SUPER_ADMIN']}>
+                  <ProtectedRoute roles={['SUPER_ADMIN', 'TEACHER']}>
                       <DatabaseClassesPage />
                   </ProtectedRoute>
                 }

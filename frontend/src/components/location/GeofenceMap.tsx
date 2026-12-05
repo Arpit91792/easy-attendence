@@ -111,6 +111,13 @@ export function GeofenceMap({
   }, [value.latitude, value.longitude, value.radius]);
 
   useEffect(() => {
+    return () => {
+      mapRef.current?.remove();
+      mapRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!markerRef.current) return;
   }, [value]);
 

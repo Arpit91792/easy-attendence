@@ -214,6 +214,10 @@ test('Haversine accepts points inside and exactly on a 50 metre boundary', () =>
   assert.ok(distance > 0);
   assert.ok(distance < 100);
   assert.ok(Math.abs(calculateDistanceMeters(23.2599, 77.4126, 23.2599, 77.4126)) < 0.001);
+
+  const boundaryLatitude = 23.2599 + (50 / 6371000) * (180 / Math.PI);
+  assert.ok(calculateDistanceMeters(23.2599, 77.4126, boundaryLatitude, 77.4126) <= 50.001);
+  assert.ok(calculateDistanceMeters(23.2599, 77.4126, boundaryLatitude + 0.001, 77.4126) > 50);
 });
 
 test('GPS location rejects stale and inaccurate readings', () => {

@@ -11,6 +11,7 @@ import {
   getClassForUser,
   listClassesForUser,
   removeStudentFromClass,
+  updateClass,
   updateClassGeofencing,
 } from '../services/classService';
 
@@ -18,7 +19,7 @@ const geofencingSchema = z.object({
   enabled: z.boolean(),
   latitude: z.number().finite().min(-90).max(90).optional(),
   longitude: z.number().finite().min(-180).max(180).optional(),
-  radius: z.number().finite().positive().max(50).default(50),
+  radius: z.number().finite().min(5).max(50).default(50),
 }).superRefine((value, context) => {
   if (value.enabled && (value.latitude === undefined || value.longitude === undefined)) {
     context.addIssue({
@@ -58,6 +59,18 @@ const createClassSchema = z.object({
 
 const checkEnrollmentNumbersSchema = z.object({
   enrollmentNumbers: z.array(z.string().trim().toUpperCase().min(1).max(120)).min(1).max(1000),
+});
+
+const updateClassSchema = z.object({
+  collegeName: z.string().trim().min(2).max(160).optional(),
+  branch: z.string().trim().toUpperCase().min(1).max(120).optional(),
+  semester: z.string().trim().toUpperCase().min(1).max(40).optional(),
+  section: z.string().trim().min(1).max(40).optional(),
+  academicYear: z.string().trim().min(4).max(20).optional(),
+  subjectIds: z.array(z.string().regex(/^[a-f\d]{24}$/i)).max(100).optional(),
+  geofencing: geofencingSchema.optional(),
+}).refine((input) => Object.keys(input).length > 0, {
+  message: 'Provide at least one field to update.',
 });
 
 export async function listClassesHandler(req: AuthenticatedRequest, res: Response) {
@@ -187,6 +200,42 @@ export async function addStudentHandler(req: Request, res: Response) {
       return;
     }
     throw error;
+  }
+}
+
+export async function updateClassHandler(req: AuthenticatedRequest, res: Response) {
+  if (!req.auth) {
+    res.status(401).json({ success: false, message: 'Authentication required.' });
+    return;
+  }
+  const classId = parseRouteParam(req, res, 'classId', objectIdParamSchema, 'Invalid class ID.');
+  if (!classId) return;
+  const input = updateClassSchema.safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({
+      success: false,
+      message: 'Provide valid class update fields.',
+      errors: input.error.flatten().fieldErrors,
+    });
+    return;
+  }
+  try {
+    const updated = await updateClass(
+      classId,
+      req.auth.userId,
+      req.auth.role as 'SUPER_ADMIN' | 'TEACHER',
+      input.data
+    );
+    if (!updated) {
+      res.status(404).json({ success: false, message: 'Class not found or not assigned to this teacher.' });
+      return;
+    }
+    res.json({ success: true, class: updated });
+  } catch (error) {
+    res.status(error instanceof Error && error.message.includes('active session') ? 409 : 400).json({
+      success: false,
+      message: error instanceof Error ? error.message : 'Unable to update class.',
+    });
   }
 }
 

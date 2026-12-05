@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
-import { Plus, RefreshCw, School, Trash2, UserPlus } from 'lucide-react';
+import { Pencil, Plus, RefreshCw, School, Trash2, UserPlus } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import {
@@ -79,6 +79,7 @@ export function DatabaseClassesPage() {
   const [confirmClassId, setConfirmClassId] = useState<string | null>(null);
   const [confirmStudentId, setConfirmStudentId] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState('');
+  const [editingClass, setEditingClass] = useState<InstitutionClass | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -178,6 +179,22 @@ export function DatabaseClassesPage() {
       } finally {
         setLoadingStudentsClassId((current) => current === classId ? null : current);
       }
+    } catch (requestError) {
+      throw requestError;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveEditedClass = async (classId: string, update: Record<string, unknown>) => {
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      await api.patch(`/classes/${classId}`, update);
+      setEditingClass(null);
+      setNotice('Class changes saved. Future attendance verification will use the latest settings.');
+      await loadData();
     } catch (requestError) {
       throw requestError;
     } finally {
@@ -373,6 +390,15 @@ export function DatabaseClassesPage() {
                   <Button
                     variant="ghost"
                     size="icon"
+                    aria-label={`Edit ${classRecord.branch} section ${classRecord.section}`}
+                    title="Edit class"
+                    onClick={() => setEditingClass(classRecord)}
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
                     aria-label={`Delete ${classRecord.branch} section ${classRecord.section}`}
                     title="Delete class"
                     onClick={() => setConfirmClassId(classRecord.id)}
@@ -546,6 +572,14 @@ export function DatabaseClassesPage() {
           onSave={saveClass}
         />
       )}
+      {editingClass && (
+        <EditClassModal
+          classRecord={editingClass}
+          saving={saving}
+          onClose={() => setEditingClass(null)}
+          onSave={saveEditedClass}
+        />
+      )}
     </div>
   );
 }
@@ -571,6 +605,242 @@ function SummaryCard({
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+function EditClassModal({
+  classRecord,
+  saving,
+  onClose,
+  onSave,
+}: {
+  classRecord: InstitutionClass;
+  saving: boolean;
+  onClose: () => void;
+  onSave: (classId: string, update: Record<string, unknown>) => Promise<void>;
+}) {
+  const [tab, setTab] = useState<'basic' | 'location' | 'geofencing'>('basic');
+  const [collegeName, setCollegeName] = useState(classRecord.collegeName);
+  const [branch, setBranch] = useState(classRecord.branch);
+  const [semester, setSemester] = useState(classRecord.semester);
+  const [section, setSection] = useState(classRecord.section);
+  const [academicYear, setAcademicYear] = useState(classRecord.academicYear);
+  const [enabled, setEnabled] = useState(Boolean(classRecord.geofencing?.enabled));
+  const [radius, setRadius] = useState(classRecord.geofencing?.radius || 50);
+  const [customRadius, setCustomRadius] = useState(String(classRecord.geofencing?.radius || 50));
+  const [location, setLocation] = useState<GeofenceValue>({
+    latitude: classRecord.geofencing?.latitude ?? null,
+    longitude: classRecord.geofencing?.longitude ?? null,
+    radius: classRecord.geofencing?.radius || 50,
+  });
+  const [error, setError] = useState('');
+  const [confirmLocation, setConfirmLocation] = useState(false);
+  const [confirmActiveChange, setConfirmActiveChange] = useState(false);
+  const branchOptions = Array.from(new Set([
+    classRecord.branch,
+    'CSE',
+    'IT',
+    'ECE',
+    'EE',
+    'ME',
+    'Civil',
+    'AI & DS',
+  ]));
+
+  const submit = async () => {
+    setError('');
+    const numericRadius = Number(customRadius);
+    if (!Number.isFinite(numericRadius) || numericRadius < 5 || numericRadius > 50) {
+      setError('Geofence radius must be between 5 and 50 metres.');
+      return;
+    }
+    if (enabled && (location.latitude === null || location.longitude === null)) {
+      setError('Select a location before enabling geofencing.');
+      return;
+    }
+    if (
+      enabled &&
+      (location.latitude !== classRecord.geofencing?.latitude ||
+        location.longitude !== classRecord.geofencing?.longitude ||
+        numericRadius !== (classRecord.geofencing?.radius || 50)) &&
+      !confirmLocation
+    ) {
+      setConfirmLocation(true);
+      setError('Confirm the location or geofence radius change before saving.');
+      return;
+    }
+    if (!confirmActiveChange) {
+      setConfirmActiveChange(true);
+      setError('Confirm that this class change should apply to future attendance sessions.');
+      return;
+    }
+    try {
+      await onSave(classRecord.id, {
+        collegeName: collegeName.trim(),
+        branch: branch.trim().toUpperCase(),
+        semester: semester.trim().toUpperCase(),
+        section: section.trim().toUpperCase(),
+        academicYear: academicYear.trim(),
+        geofencing: {
+          enabled,
+          ...(enabled
+            ? { latitude: location.latitude as number, longitude: location.longitude as number }
+            : {}),
+          radius: numericRadius,
+        },
+      });
+    } catch (requestError) {
+      setError(getErrorMessage(requestError, 'Unable to save class changes.'));
+    }
+  };
+
+  const setRadiusValue = (value: number) => {
+    setRadius(value);
+    setCustomRadius(String(value));
+    setLocation((current) => ({ ...current, radius: value }));
+  };
+
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/70 p-3 backdrop-blur-sm sm:p-6">
+      <section role="dialog" aria-modal="true" aria-labelledby="edit-class-title" className="max-h-[94vh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-border bg-background shadow-2xl">
+        <header className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-background p-5">
+          <div>
+            <h2 id="edit-class-title" className="text-xl font-semibold">Edit class</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {classRecord.branch} · Semester {classRecord.semester} · Section {classRecord.section}
+            </p>
+          </div>
+          <Button variant="outline" size="sm" onClick={onClose} disabled={saving}>Close</Button>
+        </header>
+
+        <div className="border-b border-border px-5 pt-4">
+          <div className="flex gap-1 overflow-x-auto">
+            {(['basic', 'location', 'geofencing'] as const).map((item) => (
+              <button
+                key={item}
+                type="button"
+                onClick={() => setTab(item)}
+                className={`rounded-t-lg px-4 py-2 text-sm font-medium ${tab === item ? 'border border-b-background border-border bg-background' : 'text-muted-foreground'}`}
+              >
+                {item === 'basic' ? 'Basic Information' : item === 'location' ? 'Location' : 'Geofencing'}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-5 p-5">
+          {tab === 'basic' && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="space-y-1.5 text-sm font-medium">
+                College name
+                <Input value={collegeName} onChange={(event) => setCollegeName(event.target.value)} maxLength={160} required />
+              </label>
+              <label className="space-y-1.5 text-sm font-medium">
+                Branch
+                <select value={branch} onChange={(event) => setBranch(event.target.value)} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm">
+                  {branchOptions.map((option) => <option key={option} value={option}>{option}</option>)}
+                </select>
+              </label>
+              <label className="space-y-1.5 text-sm font-medium">
+                Semester
+                <select value={semester} onChange={(event) => setSemester(event.target.value)} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm">
+                  {Array.from(new Set([classRecord.semester, '1', '2', '3', '4', '5', '6', '7', '8'])).map((option) => <option key={option} value={option}>{option}</option>)}
+                </select>
+              </label>
+              <label className="space-y-1.5 text-sm font-medium">
+                Section
+                <select value={section} onChange={(event) => setSection(event.target.value)} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm">
+                  {Array.from(new Set([classRecord.section, 'A', 'B', 'C', 'D'])).map((option) => <option key={option} value={option}>{option}</option>)}
+                </select>
+              </label>
+              <label className="space-y-1.5 text-sm font-medium">
+                Academic year
+                <Input value={academicYear} onChange={(event) => setAcademicYear(event.target.value)} maxLength={20} required />
+              </label>
+              <label className="space-y-1.5 text-sm font-medium">
+                Class name
+                <Input value={`${branch} · Semester ${semester} · Section ${section}`} readOnly />
+              </label>
+            </div>
+          )}
+
+          {tab === 'location' && (
+            <div className="space-y-3">
+              <GeofenceMap
+                value={location}
+                onChange={(next) => setLocation({ ...next, radius })}
+              />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="space-y-1 text-xs font-medium">
+                  Latitude
+                  <Input value={location.latitude?.toFixed(6) ?? ''} readOnly />
+                </label>
+                <label className="space-y-1 text-xs font-medium">
+                  Longitude
+                  <Input value={location.longitude?.toFixed(6) ?? ''} readOnly />
+                </label>
+              </div>
+            </div>
+          )}
+
+          {tab === 'geofencing' && (
+            <div className="space-y-4">
+              <label className="flex items-center justify-between rounded-lg border border-border p-3 text-sm font-medium">
+                Enable geofencing
+                <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} className="h-4 w-4" />
+              </label>
+              {enabled && (
+                <>
+                  <div>
+                    <p className="mb-2 text-sm font-medium">Radius</p>
+                    <div className="flex flex-wrap gap-2">
+                      {[5,10,15,20,25,30,35,40,45,50].map((option) => (
+                        <Button key={option} type="button" size="sm" variant={radius === option ? 'default' : 'outline'} onClick={() => setRadiusValue(option)}>
+                          {option}m
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                  <label className="block max-w-xs space-y-1 text-sm font-medium">
+                    Custom radius
+                    <Input
+                      type="number"
+                      min={5}
+                      max={50}
+                      value={customRadius}
+                      onChange={(event) => {
+                        setCustomRadius(event.target.value);
+                        const value = Number(event.target.value);
+                        if (value >= 5 && value <= 50) setRadiusValue(value);
+                      }}
+                    />
+                  </label>
+                  <GeofenceMap value={{ ...location, radius }} onChange={(next) => setLocation({ ...next, radius })} />
+                  <p className="text-sm text-muted-foreground">Selected geofence radius: {radius} metres</p>
+                </>
+              )}
+            </div>
+          )}
+
+          {confirmLocation && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
+              Location or geofence change confirmed. Click Save Changes again to persist it.
+            </div>
+          )}
+          {confirmActiveChange && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
+              Future attendance sessions and verification results will use these settings. Historical records remain unchanged.
+            </div>
+          )}
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        </div>
+
+        <footer className="sticky bottom-0 flex justify-end gap-2 border-t border-border bg-background p-5">
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button type="button" onClick={() => void submit()} disabled={saving}>{saving ? 'Saving…' : 'Save Changes'}</Button>
+        </footer>
+      </section>
+    </div>
   );
 }
 
