@@ -180,17 +180,10 @@ export async function registerStudent(
     .lean();
 
   if (existing?.isActive && existing.studentDeviceTokenHash) {
-    if (
-      !existingDeviceToken ||
-      existing.studentDeviceTokenHash !== hashStudentCredential(existingDeviceToken)
-    ) {
-      return { kind: 'device-bound' as const };
-    }
-    return startStudentSession(
-      normalizedInput.enrollmentNo,
-      existingDeviceToken,
-      userAgent
-    );
+    return existingDeviceToken &&
+      existing.studentDeviceTokenHash === hashStudentCredential(existingDeviceToken)
+      ? { kind: 'duplicate' as const }
+      : { kind: 'device-bound' as const };
   }
 
   if (existing && existing.isActive &&

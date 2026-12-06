@@ -276,7 +276,10 @@ export function StudentPortalPage() {
         submitting={submitting}
         setSubmitting={setSubmitting}
         onSuccess={onSuccess}
-        onLogin={() => navigate('/student', { replace: true })}
+        onLogin={() => {
+          setMessage('');
+          navigate('/student', { replace: true });
+        }}
       />
     ) : (
       <StudentLogin
@@ -290,7 +293,11 @@ export function StudentPortalPage() {
         submitting={submitting}
         setSubmitting={setSubmitting}
         onSuccess={onSuccess}
-        onRegister={() => navigate('/student/register')}
+        onRegister={() => {
+          setMessage('');
+          setContactHelp(false);
+          navigate('/student/register');
+        }}
       />
     );
   }
