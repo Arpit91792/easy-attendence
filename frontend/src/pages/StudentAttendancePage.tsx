@@ -156,7 +156,7 @@ export function StudentAttendancePage() {
   const [statusMessage, setStatusMessage] = useState('');
   const [secondsRemaining, setSecondsRemaining] = useState(0);
   const [sessionClosed, setSessionClosed] = useState(false);
-  const [location, setLocation] = useState<StudentLocation | null>(null);
+  const [studentGpsLocation, setStudentGpsLocation] = useState<StudentLocation | null>(null);
   const [locationStatus, setLocationStatus] = useState('');
   const [requestingLocation, setRequestingLocation] = useState(false);
   const [backendDistance, setBackendDistance] = useState<number | null>(null);
@@ -469,8 +469,8 @@ export function StudentAttendancePage() {
     setRequestingLocation(true);
     setLocationStatus('Getting your current location...');
     navigator.geolocation.getCurrentPosition(
-      (position) => {
-        setLocation({
+      (position: GeolocationPosition) => {
+        setStudentGpsLocation({
           latitude: position.coords.latitude,
           longitude: position.coords.longitude,
           accuracy: position.coords.accuracy,
@@ -496,7 +496,7 @@ export function StudentAttendancePage() {
   };
 
   useEffect(() => {
-    if (student && session?.geofencing?.enabled && !location && !requestingLocation) {
+    if (student && session?.geofencing?.enabled && !studentGpsLocation && !requestingLocation) {
       requestLocation();
     }
   }, [student, session]);
@@ -505,7 +505,7 @@ export function StudentAttendancePage() {
     if (
       !student ||
       !session?.geofencing?.enabled ||
-      !location ||
+      !studentGpsLocation ||
       !checkinProof ||
       !deviceId
     ) {
@@ -526,7 +526,7 @@ export function StudentAttendancePage() {
         checkinProof,
         enrollmentNo: student.enrollmentNo,
         deviceId,
-        location,
+        location: studentGpsLocation,
       }
     ).then((response) => {
       if (!active) return;
@@ -557,7 +557,7 @@ export function StudentAttendancePage() {
     return () => {
       active = false;
     };
-  }, [student, session, location, checkinProof, deviceId, sessionId, token, redirectToStudentLogin]);
+  }, [student, session, studentGpsLocation, checkinProof, deviceId, sessionId, token, redirectToStudentLogin]);
 
   const verifyEnrollment = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -636,7 +636,9 @@ export function StudentAttendancePage() {
           checkinProof,
           enrollmentNo: student.enrollmentNo,
           deviceId: persistentDeviceId,
-          ...(session.geofencing?.enabled && location ? { location } : {}),
+          ...(session.geofencing?.enabled && studentGpsLocation
+            ? { location: studentGpsLocation }
+            : {}),
         }
       );
       setMarkedStudent(student);
@@ -872,8 +874,8 @@ export function StudentAttendancePage() {
                   {session?.geofencing?.enabled && (
                     <div className="space-y-2 rounded-lg border border-border bg-background p-3 text-xs">
                       <p className="font-semibold">GPS Location Verification</p>
-                      {location && (
-                        <p>GPS Accuracy: {Math.round(location.accuracy)} metres</p>
+                      {studentGpsLocation && (
+                        <p>GPS Accuracy: {Math.round(studentGpsLocation.accuracy)} metres</p>
                       )}
                       {backendDistance !== null ? (
                         <p>Distance from class: {Math.round(backendDistance)} metres</p>
@@ -881,11 +883,11 @@ export function StudentAttendancePage() {
                         <p>{verifyingLocation ? 'Checking distance…' : 'Distance from class: unavailable'}</p>
                       )}
                       <p>Geofence radius: {session.geofencing.radius} metres</p>
-                      {location && location.accuracy > 30 && (
+                      {studentGpsLocation && studentGpsLocation.accuracy > 30 && (
                         <p>Improving location accuracy. Please retry.</p>
                       )}
                       {locationStatus && <p>{locationStatus}</p>}
-                      {(!location || location.accuracy > 30 || locationStatus) && (
+                      {(!studentGpsLocation || studentGpsLocation.accuracy > 30 || locationStatus) && (
                         <Button type="button" variant="outline" size="sm" onClick={requestLocation} disabled={requestingLocation}>
                           {requestingLocation ? 'Getting location…' : 'Retry Location'}
                         </Button>
@@ -900,7 +902,7 @@ export function StudentAttendancePage() {
                       marking ||
                       secondsRemaining <= 0 ||
                       (session?.geofencing?.enabled === true &&
-                        (!location || location.accuracy > 30 || !backendVerified))
+                        (!studentGpsLocation || studentGpsLocation.accuracy > 30 || !backendVerified))
                     }
                   >
                     {marking ? 'Marking attendance…' : 'Mark attendance'}
