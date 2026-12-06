@@ -116,6 +116,8 @@ function registrationDetailsMatch(
   existing: StudentRegistrationInput
 ) {
   return (
+    normalizeEnrollmentNumber(student.enrollmentNo) ===
+      normalizeEnrollmentNumber(existing.enrollmentNo) &&
     normalizeIdentityText(student.name) === normalizeIdentityText(existing.name) &&
     normalizeIdentityText(student.branch) === normalizeIdentityText(existing.branch) &&
     normalizeIdentityText(student.semester) === normalizeIdentityText(existing.semester) &&
@@ -142,6 +144,7 @@ async function findMatchingAcademicYear(input: StudentRegistrationInput) {
 function registrationIdentityMatches(
   input: StudentRegistrationInput,
   student: {
+    enrollmentNo: string;
     name: string;
     branch: string;
     semester: string;
