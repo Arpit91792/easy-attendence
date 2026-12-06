@@ -24,56 +24,61 @@ export function App() {
     <ThemeProvider>
       <BrowserRouter>
         <AuthProvider>
-          <Routes>
-            <Route path="/login" element={<GuestLoginRoute />} />
-            <Route
-              path="/attendance/:sessionId"
-              element={<StudentAttendancePage />}
-            />
-            <Route
-              element={
-                <ProtectedRoute>
-                  <AppShell />
-                </ProtectedRoute>
-              }
-            >
-              <Route path="/" element={<HomePage />} />
+          <div className="min-h-screen">
+            <Routes>
+              <Route path="/login" element={<GuestLoginRoute />} />
               <Route
-                path="/classes"
+                path="/attendance/:sessionId"
+                element={<StudentAttendancePage />}
+              />
+              <Route
                 element={
-                  <ProtectedRoute roles={['SUPER_ADMIN', 'TEACHER']}>
+                  <ProtectedRoute>
+                    <AppShell />
+                  </ProtectedRoute>
+                }
+              >
+                <Route path="/" element={<HomePage />} />
+                <Route
+                  path="/classes"
+                  element={
+                    <ProtectedRoute roles={['SUPER_ADMIN', 'TEACHER']}>
                       <DatabaseClassesPage />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/attendance"
-                element={
-                  <ProtectedRoute roles={['SUPER_ADMIN', 'TEACHER']}>
-                    <AttendanceRoute />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/attendance/classes/:classId"
-                element={
-                  <ProtectedRoute roles={['TEACHER']}>
-                    <TeacherClassAttendancePage />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/teachers"
-                element={
-                  <ProtectedRoute roles={['SUPER_ADMIN']}>
-                    <UserAccountsPage role="TEACHER" />
-                  </ProtectedRoute>
-                }
-              />
-              <Route path="/settings" element={<SettingsPage />} />
-            </Route>
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/attendance"
+                  element={
+                    <ProtectedRoute roles={['SUPER_ADMIN', 'TEACHER']}>
+                      <AttendanceRoute />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/attendance/classes/:classId"
+                  element={
+                    <ProtectedRoute roles={['TEACHER']}>
+                      <TeacherClassAttendancePage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/teachers"
+                  element={
+                    <ProtectedRoute roles={['SUPER_ADMIN']}>
+                      <UserAccountsPage role="TEACHER" />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route path="/settings" element={<SettingsPage />} />
+              </Route>
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+            <footer className="pointer-events-none fixed bottom-2 left-3 z-50 text-xs text-muted-foreground/80">
+              By Arpit Tripathi
+            </footer>
+          </div>
         </AuthProvider>
       </BrowserRouter>
     </ThemeProvider>
