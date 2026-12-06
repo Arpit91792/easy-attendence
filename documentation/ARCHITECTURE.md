@@ -32,7 +32,19 @@ SmartAttend is a multi-role college attendance platform with:
 
 ## Current Implementation Boundary
 The frontend dashboard and role authentication are implemented, as are the
-student portal, administrator student-registration management, and server-side
-single-session enforcement. Attendance uses the repository's current rotating
-QR workflow (not Class Code attendance); geofencing and end-to-end integrations
-still need deployment-level testing.
+student portal, administrator student-registration management, permanent
+student-device binding, and server-side student-session enforcement. Student
+self-registration currently trusts submitted enrollment and profile details;
+there is no OTP or institutional ownership verification, so this is not strong
+identity proof. Device credentials are random, HttpOnly-cookie values stored
+only as hashes; normal logout preserves the binding, while an Admin reset or
+soft delete revokes it without deleting attendance history.
+
+Student attendance summaries are derived from completed `ENDED`/`EXPIRED`
+sessions and the session roster snapshot, with older empty snapshots falling
+back to the student's active class enrollments. Active sessions and deleted
+sessions are excluded; missing or non-present records count as absent.
+
+Attendance uses the repository's current rotating QR workflow (not Class Code
+attendance); geofencing and end-to-end integrations still need deployment-level
+testing.

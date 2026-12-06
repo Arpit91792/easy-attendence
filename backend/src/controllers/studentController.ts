@@ -43,6 +43,8 @@ function studentOutput(
     isActive: boolean;
     portalAccessEnabled: boolean;
     createdAt?: Date;
+    studentDeviceTokenHash?: string | null;
+    studentDeviceRevokedAt?: Date | null;
     studentSessionTokenHash?: string | null;
     studentSessionExpiresAt?: Date;
   },
@@ -67,11 +69,12 @@ function studentOutput(
     isActive: student.isActive,
     portalAccessEnabled: student.portalAccessEnabled,
     createdAt: student.createdAt,
-    deviceStatus: isSessionActive
-      ? 'Active on One Device'
-      : hasSession
-        ? 'Session Expired'
+    deviceStatus: student.studentDeviceTokenHash
+      ? 'Permanently Registered'
+      : student.studentDeviceRevokedAt
+        ? 'Reset Required'
         : 'Not Registered',
+    sessionStatus: isSessionActive ? 'Active' : hasSession ? 'Expired' : 'Inactive',
   };
 }
 
@@ -109,7 +112,7 @@ export async function listStudentsHandler(req: Request, res: Response) {
 
   const [students, total] = await Promise.all([
     Student.find(filter)
-      .select('+studentSessionTokenHash')
+    .select('+studentSessionTokenHash +studentDeviceTokenHash')
       .sort({ createdAt: -1, _id: -1 })
       .skip((query.data.page - 1) * query.data.pageSize)
       .limit(query.data.pageSize)
@@ -153,6 +156,7 @@ export async function createStudentHandler(req: Request, res: Response) {
       rollNumber: enrollmentNo,
       isActive: true,
       portalAccessEnabled: true,
+      studentDeviceRebindAllowed: true,
     });
     res.status(201).json({
       success: true,
@@ -191,7 +195,7 @@ export async function getStudentHandler(req: Request, res: Response) {
   );
   if (!studentId) return;
   const student = await Student.findById(studentId)
-    .select('+studentSessionTokenHash')
+    .select('+studentSessionTokenHash +studentDeviceTokenHash')
     .lean();
   if (!student) {
     res.status(404).json({ success: false, message: 'Student registration not found.' });
@@ -214,7 +218,10 @@ export async function updateStudentStatusHandler(req: Request, res: Response) {
     res.status(400).json({ success: false, message: 'Provide a valid student account status.' });
     return;
   }
-  const update: Record<string, unknown> = { isActive: input.data.isActive };
+  const update: Record<string, unknown> = {
+    isActive: input.data.isActive,
+    portalAccessEnabled: input.data.isActive,
+  };
   if (!input.data.isActive) {
     update.studentSessionTokenHash = null;
     update.studentSessionRevokedAt = new Date();
@@ -283,6 +290,43 @@ export async function revokeStudentSessionHandler(req: Request, res: Response) {
   res.json({ success: true, message: 'Student device session revoked.' });
 }
 
+export async function resetStudentDeviceHandler(req: Request, res: Response) {
+  const studentId = parseRouteParam(
+    req,
+    res,
+    'studentId',
+    objectIdParamSchema,
+    'Invalid student ID.'
+  );
+  if (!studentId) return;
+  const student = await Student.findByIdAndUpdate(
+    studentId,
+    {
+      $set: {
+        studentDeviceTokenHash: null,
+        studentDeviceRevokedAt: new Date(),
+        studentDeviceRebindAllowed: true,
+        studentSessionTokenHash: null,
+        studentSessionRevokedAt: new Date(),
+      },
+      $unset: {
+        studentSessionExpiresAt: 1,
+        studentSessionUserAgent: 1,
+      },
+    },
+    { new: true }
+  ).select('_id studentDeviceTokenHash studentDeviceRevokedAt');
+  if (!student) {
+    res.status(404).json({ success: false, message: 'Student registration not found.' });
+    return;
+  }
+  res.json({
+    success: true,
+    deviceStatus: 'Reset Required',
+    message: 'Permanent device registration was reset. The student must register again on the intended device.',
+  });
+}
+
 export async function updateStudentPortalAccessHandler(req: Request, res: Response) {
   const studentId = parseRouteParam(
     req,
@@ -334,6 +378,10 @@ export async function deleteStudentRegistrationHandler(req: Request, res: Respon
     {
       $set: {
         isActive: false,
+        portalAccessEnabled: false,
+        studentDeviceTokenHash: null,
+        studentDeviceRevokedAt: new Date(),
+        studentDeviceRebindAllowed: true,
         studentSessionTokenHash: null,
         studentSessionRevokedAt: new Date(),
       },

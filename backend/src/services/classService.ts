@@ -273,6 +273,7 @@ export async function createClass(input: NewClassInput, createdBy: string) {
             academicYear: input.academicYear,
             isActive: true,
             portalAccessEnabled: false,
+            studentDeviceRebindAllowed: true,
           }));
         const newStudents = newStudentFields.length > 0
           ? await Student.insertMany(newStudentFields, { session: dbSession })
@@ -346,6 +347,7 @@ export async function addStudentToClass(classId: string, input: NewClassStudent)
               academicYear: classRecord.academicYear,
               isActive: true,
               portalAccessEnabled: false,
+              studentDeviceRebindAllowed: true,
             }],
           { session: dbSession }
         );

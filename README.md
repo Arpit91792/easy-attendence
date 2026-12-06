@@ -102,16 +102,26 @@ npm run build
   revocation, guarded admin account creation, activation/deactivation, and
   password changes.
 - Frontend session restoration and protected routes for Super Admin and Teacher.
-- Dedicated `/student` sign-in and `/student/dashboard`, plus an Admin-only
-  Register Students page backed by the existing Student and Enrollment records.
-  Students added through the Admin registration form receive portal access;
-  roster-only records require an Admin to explicitly enable portal access.
-- Student sessions use an opaque cryptographically random HttpOnly cookie,
-  persist only its SHA-256 hash on the Student record, allow one active session
-  per student through an atomic MongoDB update, and expire after a configurable
-  idle period. Admin revoke/deactivate and student logout invalidate the session
-  server-side. The enrollment-number-only sign-in is a single factor; no OTP
-  delivery provider is configured.
+- Dedicated `/student` login, `/student/register` self-registration, and
+  `/student/dashboard`, plus the Admin Register Students page backed by the
+  existing Student and Enrollment records. New registrations derive their
+  required academic year from the latest active matching class placement; a
+  matching branch, semester, and section must exist.
+- Self-registration binds a random permanent device credential in an HttpOnly
+  cookie and stores only its SHA-256 hash on the Student record. Each login
+  creates a separate sliding-expiry session cookie; logout revokes only that
+  session, while an Admin device reset revokes the permanent binding and
+  requires self-registration again. Admin deletion is a soft deactivation that
+  preserves attendance history and allows the same Student record to be reused.
+- Enrollment number and name do not prove student identity. No OTP delivery or
+  institutional roster verification is configured, so self-registration is
+  not suitable for high-assurance identity until a verification mechanism is
+  integrated. The portal clearly warns students of this limitation.
+- Student dashboard attendance is calculated from completed `ENDED`/`EXPIRED`
+  sessions where the student was in the session roster snapshot. Active sessions
+  and deleted/cancelled sessions are excluded; absent includes eligible sessions
+  without a valid `PRESENT` record. Filters and paginated history are scoped to
+  the authenticated student.
 - Atlas-backed classes, subjects, student enrollments, reusable attendance
   sessions, session roster snapshots, and unique per-session attendance records.
 - Teacher class attendance page with live Socket.IO updates, session controls,

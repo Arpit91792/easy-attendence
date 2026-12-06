@@ -29,6 +29,7 @@ export function App() {
           <Routes>
             <Route path="/login" element={<GuestLoginRoute />} />
             <Route path="/student" element={<StudentPortalPage />} />
+            <Route path="/student/register" element={<StudentPortalPage />} />
             <Route path="/student/dashboard" element={<StudentPortalPage />} />
             <Route
               path="/attendance/:sessionId"

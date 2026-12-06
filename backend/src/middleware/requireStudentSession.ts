@@ -3,6 +3,7 @@ import {
   clearStudentSessionCookie,
   getStudentForSession,
   setStudentSessionCookie,
+  STUDENT_DEVICE_COOKIE,
   STUDENT_SESSION_COOKIE,
 } from '../services/studentPortalService';
 
@@ -25,12 +26,13 @@ export async function requireStudentSession(
   next: NextFunction
 ) {
   const token = req.cookies?.[STUDENT_SESSION_COOKIE];
-  if (!token) {
+  const deviceToken = req.cookies?.[STUDENT_DEVICE_COOKIE];
+  if (!token || !deviceToken) {
     res.status(401).json({ success: false, message: 'Student authentication required.' });
     return;
   }
 
-  const student = await getStudentForSession(token);
+  const student = await getStudentForSession(token, deviceToken);
   if (!student) {
     clearStudentSessionCookie(res);
     res.status(401).json({ success: false, message: 'Student session is invalid or expired.' });

@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AttendanceRecord } from '../src/models/AttendanceRecord';
+import { Student } from '../src/models/Student';
 import { calculateDistanceMeters, validateLocationInput } from '../src/services/geofencingService';
 import { classifyAttendanceConflict } from '../src/services/attendanceConflict';
+import {
+  calculateAttendanceTotals,
+  hashStudentCredential,
+  normalizeEnrollmentNumber,
+} from '../src/services/studentPortalService';
 import {
   AttendanceWorkflowError,
   canReuseQrCodeUse,
@@ -22,6 +28,47 @@ const deviceA = 'a4d77cab-b61c-44b2-9aa4-68a7e8f91d0a';
 const deviceB = 'b4d77cab-b61c-44b2-9aa4-68a7e8f91d0a';
 const student1 = 'student-1';
 const student2 = 'student-2';
+
+test('student device credentials are hashed and enrollment values are normalized', () => {
+  const rawDeviceCredential = 'random-device-secret';
+  const credentialHash = hashStudentCredential(rawDeviceCredential);
+
+  assert.notEqual(credentialHash, rawDeviceCredential);
+  assert.match(credentialHash, /^[a-f\d]{64}$/);
+  assert.equal(normalizeEnrollmentNumber(' 0133cs241066 '), '0133CS241066');
+  assert.equal(Student.schema.path('studentDeviceTokenHash').options.select, false);
+  assert.ok(Student.schema.indexes().some(([keys, options]) =>
+    keys.studentDeviceTokenHash === 1 &&
+    options.unique === true &&
+    options.partialFilterExpression?.studentDeviceTokenHash?.$type === 'string'
+  ));
+});
+
+test('student attendance totals use unique completed sessions and count missing marks as absent', () => {
+  assert.deepEqual(
+    calculateAttendanceTotals(
+      ['session-a', 'session-b', 'session-a'],
+      [
+        { sessionId: 'session-a', status: 'PRESENT' },
+        { sessionId: 'session-a', status: 'PRESENT' },
+        { sessionId: 'session-b', status: 'ABSENT' },
+        { sessionId: 'unrelated', status: 'PRESENT' },
+      ]
+    ),
+    {
+      totalSessions: 2,
+      presentCount: 1,
+      absentCount: 1,
+      attendancePercentage: 50,
+    }
+  );
+  assert.deepEqual(calculateAttendanceTotals([], []), {
+    totalSessions: 0,
+    presentCount: 0,
+    absentCount: 0,
+    attendancePercentage: 0,
+  });
+});
 
 interface TestRecord {
   sessionId: string;

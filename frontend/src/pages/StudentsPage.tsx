@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/Input';
 import { api } from '@/lib/api';
 
-type DeviceStatus = 'Not Registered' | 'Active on One Device' | 'Session Expired';
+type DeviceStatus = 'Not Registered' | 'Permanently Registered' | 'Reset Required';
 
 interface StudentRecord {
   id: string;
@@ -21,6 +21,7 @@ interface StudentRecord {
   mobileNumber?: string;
   isActive: boolean;
   portalAccessEnabled: boolean;
+  sessionStatus: 'Active' | 'Expired' | 'Inactive';
   createdAt?: string;
   deviceStatus: DeviceStatus;
 }
@@ -201,6 +202,28 @@ export function StudentsPage() {
         axios.isAxiosError<{ message?: string }>(requestError)
           ? requestError.response?.data?.message || 'Unable to revoke the student session.'
           : 'Unable to revoke the student session.'
+      );
+    } finally {
+      setBusyStudentId('');
+    }
+  };
+
+  const resetDevice = async (student: StudentRecord) => {
+    if (!window.confirm(
+      'Reset this student’s permanent device registration? The current device will lose access and the student must register again.'
+    )) return;
+    setError('');
+    setNotice('');
+    setBusyStudentId(student.id);
+    try {
+      await api.post(`/students/${student.id}/reset-device`);
+      setNotice('Permanent device registration reset. The student can now register on a new device.');
+      setRefreshVersion((version) => version + 1);
+    } catch (requestError) {
+      setError(
+        axios.isAxiosError<{ message?: string }>(requestError)
+          ? requestError.response?.data?.message || 'Unable to reset the student device registration.'
+          : 'Unable to reset the student device registration.'
       );
     } finally {
       setBusyStudentId('');
@@ -459,7 +482,7 @@ export function StudentsPage() {
                         {student.createdAt ? new Date(student.createdAt).toLocaleDateString() : '—'}
                       </td>
                       <td className="px-3 py-3">
-                        <Badge variant={student.deviceStatus === 'Active on One Device' ? 'success' : 'secondary'}>
+                        <Badge variant={student.deviceStatus === 'Permanently Registered' ? 'success' : student.deviceStatus === 'Reset Required' ? 'warning' : 'secondary'}>
                           {student.deviceStatus}
                         </Badge>
                       </td>
@@ -479,7 +502,7 @@ export function StudentsPage() {
                           >
                             <Eye className="h-4 w-4" />
                           </Button>
-                          {student.deviceStatus === 'Active on One Device' && (
+                          {student.sessionStatus === 'Active' && (
                             <Button
                               variant="outline"
                               size="sm"
@@ -490,6 +513,14 @@ export function StudentsPage() {
                               Revoke
                             </Button>
                           )}
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={busyStudentId === student.id}
+                            onClick={() => void resetDevice(student)}
+                          >
+                            Reset Device
+                          </Button>
                           <Button
                             variant="outline"
                             size="sm"
@@ -572,7 +603,8 @@ export function StudentsPage() {
             <p><strong>Academic year:</strong> {selectedStudent.academicYear}</p>
             <p><strong>Email:</strong> {selectedStudent.email || '—'}</p>
             <p><strong>Mobile:</strong> {selectedStudent.mobileNumber || '—'}</p>
-            <p><strong>Device:</strong> {selectedStudent.deviceStatus}</p>
+            <p><strong>Device binding:</strong> {selectedStudent.deviceStatus}</p>
+            <p><strong>Login session:</strong> {selectedStudent.sessionStatus}</p>
             <p><strong>Account:</strong> {selectedStudent.isActive ? 'Active' : 'Disabled'}</p>
             <p><strong>Student portal:</strong> {selectedStudent.portalAccessEnabled ? 'Enabled' : 'Disabled'}</p>
           </CardContent>

@@ -4,6 +4,7 @@ import {
   deleteStudentRegistrationHandler,
   getStudentHandler,
   listStudentsHandler,
+  resetStudentDeviceHandler,
   revokeStudentSessionHandler,
   updateStudentStatusHandler,
   updateStudentPortalAccessHandler,
@@ -21,6 +22,7 @@ router.get('/:studentId', asyncHandler(getStudentHandler));
 router.patch('/:studentId/status', asyncHandler(updateStudentStatusHandler));
 router.patch('/:studentId/portal-access', asyncHandler(updateStudentPortalAccessHandler));
 router.post('/:studentId/revoke-session', asyncHandler(revokeStudentSessionHandler));
+router.post('/:studentId/reset-device', asyncHandler(resetStudentDeviceHandler));
 router.delete('/:studentId', asyncHandler(deleteStudentRegistrationHandler));
 
 export default router;
