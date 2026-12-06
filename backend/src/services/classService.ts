@@ -318,12 +318,12 @@ export async function addStudentToClass(classId: string, input: NewClassStudent)
     rollNumber: string;
   } | null = null;
   try {
-    await dbSession.withTransaction(async () => {
+    addedStudent = (await dbSession.withTransaction(async () => {
       const classRecord = await AcademicClass.findOne({
         _id: classId,
         isActive: true,
       }).session(dbSession);
-      if (!classRecord) return;
+      if (!classRecord) return null;
 
       const matchingStudents = await Student.find({
         enrollmentNo: input.enrollmentNo,
@@ -368,13 +368,13 @@ export async function addStudentToClass(classId: string, input: NewClassStudent)
           { session: dbSession }
         );
       }
-      addedStudent = {
+      return {
         id: String(student._id),
         name: student.name,
         enrollmentNo: student.enrollmentNo,
         rollNumber: student.rollNumber,
       };
-    });
+    })) ?? null;
   } finally {
     await dbSession.endSession();
   }

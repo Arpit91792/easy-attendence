@@ -39,6 +39,17 @@ import {
 } from '../services/attendanceDeviceIdentity';
 import { env } from '../config/env';
 
+function authenticatedEnrollmentNumber(
+  req: Request,
+  res: Response
+): string | null {
+  if (!req.studentAuth) {
+    res.status(401).json({ success: false, message: 'Student authentication required.' });
+    return null;
+  }
+  return req.studentAuth.enrollmentNo;
+}
+
 function trustedAttendanceDeviceId(
   req: Request,
   res: Response,
@@ -65,16 +76,6 @@ function trustedAttendanceDeviceId(
     );
   }
 
-  function authenticatedEnrollmentNumber(
-    req: Request,
-    res: Response
-  ): string | null {
-    if (!req.studentAuth) {
-      res.status(401).json({ success: false, message: 'Student authentication required.' });
-      return null;
-    }
-    return req.studentAuth.enrollmentNo;
-  }
   if (identity.cookieValue) {
     res.cookie(ATTENDANCE_DEVICE_COOKIE, identity.cookieValue, {
       httpOnly: true,

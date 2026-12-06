@@ -23,6 +23,8 @@ export interface AttendanceRecordFields {
   rssi?: number;
   markedAt?: Date;
   locationVerification?: LocationVerification;
+  createdAt?: Date;
+  updatedAt?: Date;
 }
 
 const attendanceRecordSchema = new Schema<AttendanceRecordFields>(
