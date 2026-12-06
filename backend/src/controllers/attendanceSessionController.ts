@@ -64,6 +64,17 @@ function trustedAttendanceDeviceId(
       identity.reason
     );
   }
+
+  function authenticatedEnrollmentNumber(
+    req: Request,
+    res: Response
+  ): string | null {
+    if (!req.studentAuth) {
+      res.status(401).json({ success: false, message: 'Student authentication required.' });
+      return null;
+    }
+    return req.studentAuth.enrollmentNo;
+  }
   if (identity.cookieValue) {
     res.cookie(ATTENDANCE_DEVICE_COOKIE, identity.cookieValue, {
       httpOnly: true,
@@ -526,13 +537,15 @@ export async function verifyStudentEnrollmentHandler(req: Request, res: Response
     }
     return;
   }
+  const authenticatedEnrollmentNo = authenticatedEnrollmentNumber(req, res);
+  if (!authenticatedEnrollmentNo) return;
   try {
     const trustedDeviceId = trustedAttendanceDeviceId(req, res, sessionId, input.data.deviceId, false);
     const result = await verifyStudentForSession(
       sessionId,
       input.data.token,
       input.data.checkinProof,
-      input.data.enrollmentNo,
+      authenticatedEnrollmentNo,
       trustedDeviceId
     );
     res.json({
@@ -564,13 +577,15 @@ export async function verifyStudentLocationHandler(req: Request, res: Response) 
     res.status(400).json({ success: false, message: 'Provide valid GPS location data.' });
     return;
   }
+  const authenticatedEnrollmentNo = authenticatedEnrollmentNumber(req, res);
+  if (!authenticatedEnrollmentNo) return;
   try {
     const trustedDeviceId = trustedAttendanceDeviceId(req, res, sessionId, input.data.deviceId, false);
     const verification = await verifyStudentLocation({
       sessionId,
       publicToken: input.data.token,
       checkinProof: input.data.checkinProof,
-      enrollmentNo: input.data.enrollmentNo,
+      enrollmentNo: authenticatedEnrollmentNo,
       deviceId: trustedDeviceId,
       location: input.data.location,
     });
@@ -613,12 +628,14 @@ export async function markPresentWithBluetoothHandler(req: Request, res: Respons
     });
     return;
   }
+  const authenticatedEnrollmentNo = authenticatedEnrollmentNumber(req, res);
+  if (!authenticatedEnrollmentNo) return;
   try {
     const trustedDeviceId = trustedAttendanceDeviceId(req, res, sessionId, input.data.deviceId, false);
     const record = await markPresentWithBluetooth({
       sessionId,
       publicToken: input.data.token,
-      enrollmentNo: input.data.enrollmentNo,
+      enrollmentNo: authenticatedEnrollmentNo,
       deviceId: trustedDeviceId,
       blePayloadBase64: input.data.blePayloadBase64,
       rssi: input.data.rssi,
@@ -662,13 +679,15 @@ export async function markPresentWithLinkHandler(req: Request, res: Response) {
     });
     return;
   }
+  const authenticatedEnrollmentNo = authenticatedEnrollmentNumber(req, res);
+  if (!authenticatedEnrollmentNo) return;
   try {
     const trustedDeviceId = trustedAttendanceDeviceId(req, res, sessionId, input.data.deviceId, false);
     const record = await markPresentWithLink({
       sessionId,
       publicToken: input.data.token,
       checkinProof: input.data.checkinProof,
-      enrollmentNo: input.data.enrollmentNo,
+      enrollmentNo: authenticatedEnrollmentNo,
       deviceId: trustedDeviceId,
       location: input.data.location,
     });

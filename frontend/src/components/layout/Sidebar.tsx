@@ -18,6 +18,7 @@ export const navItems = [
   { label: 'Dashboard', to: '/', icon: LayoutDashboard },
   { label: 'Classes', to: '/classes', icon: School },
   { label: 'Teachers', to: '/teachers', icon: Users },
+  { label: 'Register Students', to: '/students', icon: Users },
   { label: 'Settings', to: '/settings', icon: Settings },
 ];
 

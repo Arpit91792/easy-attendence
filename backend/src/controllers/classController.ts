@@ -7,7 +7,7 @@ import {
   addStudentToClass,
   createClass,
   deactivateClass,
-  findExistingStudentEnrollmentNumbers,
+  findUnavailableStudentEnrollmentNumbers,
   getClassForUser,
   listClassesForUser,
   removeStudentFromClass,
@@ -120,7 +120,7 @@ export async function checkEnrollmentNumbersHandler(req: Request, res: Response)
     });
     return;
   }
-  const enrollmentNumbers = await findExistingStudentEnrollmentNumbers(input.data.enrollmentNumbers);
+  const enrollmentNumbers = await findUnavailableStudentEnrollmentNumbers(input.data.enrollmentNumbers);
   res.json({ success: true, enrollmentNumbers });
 }
 
@@ -159,8 +159,17 @@ export async function createClassHandler(req: AuthenticatedRequest, res: Respons
       });
       return;
     }
-    if (error instanceof Error && error.message.includes('selected')) {
-      res.status(400).json({ success: false, message: error.message });
+    if (
+      error instanceof Error &&
+      (error.message.includes('selected') ||
+        error.message.includes('Student registration') ||
+        error.message.includes('Student ') ||
+        error.message.includes('already enrolled'))
+    ) {
+      res.status(error.message.includes('selected') ? 400 : 409).json({
+        success: false,
+        message: error.message,
+      });
       return;
     }
     throw error;
@@ -182,21 +191,30 @@ export async function addStudentHandler(req: Request, res: Response) {
     return;
   }
   try {
-    const studentId = await addStudentToClass(classId, {
+    const student = await addStudentToClass(classId, {
       ...input.data,
       rollNumber: input.data.enrollmentNo,
     });
-    if (!studentId) {
+    if (!student) {
       res.status(404).json({ success: false, message: 'Class not found.' });
       return;
     }
-    res.status(201).json({ success: true, studentId });
+    res.status(201).json({ success: true, studentId: student.id, student });
   } catch (error) {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) {
       res.status(409).json({
         success: false,
         message: 'This enrollment number is already registered.',
       });
+      return;
+    }
+    if (
+      error instanceof Error &&
+      (error.message.includes('Student registration') ||
+        error.message.includes('Student ') ||
+        error.message.includes('already enrolled'))
+    ) {
+      res.status(409).json({ success: false, message: error.message });
       return;
     }
     throw error;

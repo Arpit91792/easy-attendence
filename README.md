@@ -1,11 +1,11 @@
 # SmartAttend – Bluetooth-Based Smart College Attendance Management System
 
 SmartAttend is being developed phase by phase. The repository includes an
-Atlas-backed class and attendance-session workflow, a teacher BLE broadcaster
-scaffold, live session updates, and saved attendance reports. It is not
-production-ready: student device enrollment, an Android student scanning app,
-hardware testing, load testing, and several administrative workflows remain
-unfinished. Browser BLE scanning is limited to supported browsers and devices.
+Atlas-backed class and attendance-session workflow, a dedicated student portal,
+a teacher BLE broadcaster scaffold, live session updates, and saved attendance
+reports. It is not production-ready: enrollment-number-only student sign-in is
+not strong authentication, and hardware, load, and full integration testing
+remain unfinished.
 
 ## Project Structure
 
@@ -31,6 +31,8 @@ npm install
 Create `backend/.env` from `.env.example`. For full functionality, set
 `MONGODB_URI` to an Atlas `mongodb+srv://` connection string, configure strong
 JWT secrets, and set `CLIENT_ORIGIN` to the frontend origin.
+`STUDENT_SESSION_IDLE_MINUTES` controls the sliding student-session inactivity
+timeout (default: 120 minutes).
 
 For development sign-in without MongoDB, set `LOCAL_AUTH_ENABLED=true` and
 provide a private `LOCAL_ADMIN_PASSWORD`. This starts the backend without Atlas
@@ -100,31 +102,47 @@ npm run build
   revocation, guarded admin account creation, activation/deactivation, and
   password changes.
 - Frontend session restoration and protected routes for Super Admin and Teacher.
+- Dedicated `/student` sign-in and `/student/dashboard`, plus an Admin-only
+  Register Students page backed by the existing Student and Enrollment records.
+  Students added through the Admin registration form receive portal access;
+  roster-only records require an Admin to explicitly enable portal access.
+- Student sessions use an opaque cryptographically random HttpOnly cookie,
+  persist only its SHA-256 hash on the Student record, allow one active session
+  per student through an atomic MongoDB update, and expire after a configurable
+  idle period. Admin revoke/deactivate and student logout invalidate the session
+  server-side. The enrollment-number-only sign-in is a single factor; no OTP
+  delivery provider is configured.
 - Atlas-backed classes, subjects, student enrollments, reusable attendance
   sessions, session roster snapshots, and unique per-session attendance records.
 - Teacher class attendance page with live Socket.IO updates, session controls,
   enrollment-number validation, QR/link sharing, and PDF/Excel report downloads.
   Classes without a subject automatically receive a hidden General Attendance
   subject when their first session starts.
-- Student check-in requires scanning a teacher-displayed QR code that changes
+- Student check-in requires a registered student session and scanning a
+  teacher-displayed QR code that changes
   every second, using Google Chrome on desktop, Android, or identifiable Chrome
   on iOS. Browser-brand detection is a fail-closed convenience check, not a
   tamper-proof security boundary; the backend validates QR signatures, session
-  state, and the 10-second QR lifetime. Enrollment is checked before attendance
-  is marked. QR check-in does not verify Bluetooth or physical location.
+  state, and the 10-second QR lifetime. The server verifies that the logged-in
+  student's enrollment is active in the class before attendance is marked; GPS
+  is verified against the configured geofence when enabled. BLE is not required
+  for QR check-in.
 - Ending a session expires its link, marks remaining enrolled students absent,
   and updates the teacher view in real time.
 - The rotating QR check-in works without an app. The optional Android teacher
   BLE broadcaster is only needed for BLE-signal verification.
+- Student attendance check-in continues to use this repository's current
+  rotating-QR workflow; a Class Code workflow is not present in the current
+  implementation.
 
 ## Still to implement
 
 - Forgot-password email delivery and account invitations/activation workflow.
 - Automated role/auth integration tests.
 - Bulk student imports and broader administrative management workflows.
-- Authenticated student-device registration/replacement and enforcement of
-  registered device identity. Browser-generated per-session IDs are not a
-  permanent or trusted device identity.
+- Stronger student authentication such as one-time verification through a
+  configured email/SMS provider. Browser-brand detection is a compatibility
+  check, not a security boundary.
 - BLE payload challenge/response hardening. Broadcast payloads and
   client-reported RSSI are not proof of physical presence and must not be used
   as a production security boundary.

@@ -27,35 +27,42 @@ import {
 } from '../controllers/attendanceController';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { requireDatabase } from '../middleware/requireDatabase';
+import { requireStudentSession } from '../middleware/requireStudentSession';
 import { asyncHandler } from '../middleware/asyncHandler';
 import { requireTrustedOrigin } from '../middleware/requireTrustedOrigin';
 
 const router = Router();
 router.use(requireTrustedOrigin);
+const authenticateStudent = asyncHandler(requireStudentSession);
 
 router.get(
   '/sessions/:sessionId/public',
   requireDatabase,
+  authenticateStudent,
   asyncHandler(getPublicAttendanceSessionHandler)
 );
 router.post(
   '/sessions/:sessionId/enrollment',
   requireDatabase,
+  authenticateStudent,
   asyncHandler(verifyStudentEnrollmentHandler)
 );
 router.post(
   '/sessions/:sessionId/verify-location',
   requireDatabase,
+  authenticateStudent,
   asyncHandler(verifyStudentLocationHandler)
 );
 router.post(
   '/sessions/:sessionId/mark',
   requireDatabase,
+  authenticateStudent,
   asyncHandler(markPresentWithBluetoothHandler)
 );
 router.post(
   '/sessions/:sessionId/mark-link',
   requireDatabase,
+  authenticateStudent,
   asyncHandler(markPresentWithLinkHandler)
 );
 router.get(

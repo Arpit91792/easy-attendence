@@ -13,6 +13,8 @@ import { AttendancePage } from '@/pages/AttendancePage';
 import { TeacherAttendancePage } from '@/pages/TeacherAttendancePage';
 import { TeacherClassAttendancePage } from '@/pages/TeacherClassAttendancePage';
 import { StudentAttendancePage } from '@/pages/StudentAttendancePage';
+import { StudentPortalPage } from '@/pages/StudentPortalPage';
+import { StudentsPage } from '@/pages/StudentsPage';
 
 function HomePage() {
   const { user } = useAuth();
@@ -26,6 +28,8 @@ export function App() {
         <AuthProvider>
           <Routes>
             <Route path="/login" element={<GuestLoginRoute />} />
+            <Route path="/student" element={<StudentPortalPage />} />
+            <Route path="/student/dashboard" element={<StudentPortalPage />} />
             <Route
               path="/attendance/:sessionId"
               element={<StudentAttendancePage />}
@@ -67,6 +71,14 @@ export function App() {
                 element={
                   <ProtectedRoute roles={['SUPER_ADMIN']}>
                     <UserAccountsPage role="TEACHER" />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/students"
+                element={
+                  <ProtectedRoute roles={['SUPER_ADMIN']}>
+                    <StudentsPage />
                   </ProtectedRoute>
                 }
               />

@@ -10,6 +10,8 @@ import authRoutes from './routes/authRoutes';
 import attendanceRoutes from './routes/attendanceRoutes';
 import classRoutes from './routes/classRoutes';
 import subjectRoutes from './routes/subjectRoutes';
+import studentRoutes from './routes/studentRoutes';
+import studentPortalRoutes from './routes/studentPortalRoutes';
 import userRoutes from './routes/userRoutes';
 
 export function createApp() {
@@ -66,6 +68,8 @@ export function createApp() {
   app.use('/api/attendance', attendanceRoutes);
   app.use('/api/classes', classRoutes);
   app.use('/api/subjects', subjectRoutes);
+  app.use('/api/students', studentRoutes);
+  app.use('/api/student-portal', studentPortalRoutes);
   app.use('/api/users', userRoutes);
 
   app.use((_req: Request, res: Response) => {

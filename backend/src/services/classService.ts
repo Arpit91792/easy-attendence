@@ -177,17 +177,29 @@ export async function getClassForUser(
   };
 }
 
-export async function findExistingStudentEnrollmentNumbers(enrollmentNumbers: string[]) {
+export async function findUnavailableStudentEnrollmentNumbers(enrollmentNumbers: string[]) {
   const normalizedEnrollmentNumbers = Array.from(
     new Set(enrollmentNumbers.map((enrollmentNo) => enrollmentNo.trim().toUpperCase()))
   );
   const students = await Student.find({
     enrollmentNo: { $in: normalizedEnrollmentNumbers },
-    isActive: true,
+    isActive: false,
   })
     .select('enrollmentNo')
     .lean();
   return students.map((student) => student.enrollmentNo);
+}
+
+function studentMatchesClassPlacement(
+  student: StudentFields,
+  classRecord: Pick<AcademicClassFields, 'branch' | 'semester' | 'section' | 'academicYear'>
+) {
+  return (
+    student.branch === classRecord.branch &&
+    student.semester === classRecord.semester &&
+    student.section === classRecord.section &&
+    student.academicYear === classRecord.academicYear
+  );
 }
 
 export async function createClass(input: NewClassInput, createdBy: string) {
@@ -237,19 +249,52 @@ export async function createClass(input: NewClassInput, createdBy: string) {
       createdClassId = classRecord._id;
 
       if (input.students.length > 0) {
-        const studentFields: StudentFields[] = input.students.map((student) => ({
-          ...student,
-          branch: input.branch,
-          semester: input.semester,
-          section: input.section,
-          academicYear: input.academicYear,
-          isActive: true,
-        }));
-        const students = await Student.insertMany(studentFields, { session: dbSession });
+        const existingStudents = await Student.find({
+          enrollmentNo: { $in: input.students.map((student) => student.enrollmentNo) },
+        }).session(dbSession);
+        const disabledStudent = existingStudents.find((student) => !student.isActive);
+        if (disabledStudent) {
+          throw new Error(
+            `Student registration ${disabledStudent.enrollmentNo} is disabled. Reactivate it before enrollment.`
+          );
+        }
+        const studentsByEnrollment = new Map(
+          existingStudents
+            .filter((student) => student.isActive)
+            .map((student) => [student.enrollmentNo, student] as const)
+        );
+        const newStudentFields: StudentFields[] = input.students
+          .filter((student) => !studentsByEnrollment.has(student.enrollmentNo))
+          .map((student) => ({
+            ...student,
+            branch: input.branch,
+            semester: input.semester,
+            section: input.section,
+            academicYear: input.academicYear,
+            isActive: true,
+            portalAccessEnabled: false,
+          }));
+        const newStudents = newStudentFields.length > 0
+          ? await Student.insertMany(newStudentFields, { session: dbSession })
+          : [];
+        for (const student of newStudents) {
+          studentsByEnrollment.set(student.enrollmentNo, student);
+        }
+        const studentIds = input.students.map(({ enrollmentNo }) => {
+          const student = studentsByEnrollment.get(enrollmentNo);
+          if (!student) throw new Error('Student registration could not be resolved.');
+          if (!student.isActive) {
+            throw new Error(`Student registration ${enrollmentNo} is disabled. Reactivate it before enrollment.`);
+          }
+          if (!studentMatchesClassPlacement(student, classRecord)) {
+            throw new Error(`Student ${enrollmentNo} is registered under a different academic placement.`);
+          }
+          return student._id;
+        });
         await Enrollment.insertMany(
-          students.map((student) => ({
+          studentIds.map((studentId) => ({
             classId: classRecord._id,
-            studentId: student._id,
+            studentId,
             isActive: true,
           })),
           { session: dbSession }
@@ -266,7 +311,12 @@ export async function createClass(input: NewClassInput, createdBy: string) {
 export async function addStudentToClass(classId: string, input: NewClassStudent) {
   if (!Types.ObjectId.isValid(classId)) return null;
   const dbSession = await mongoose.startSession();
-  let studentId: Types.ObjectId | null = null;
+  let addedStudent: {
+    id: string;
+    name: string;
+    enrollmentNo: string;
+    rollNumber: string;
+  } | null = null;
   try {
     await dbSession.withTransaction(async () => {
       const classRecord = await AcademicClass.findOne({
@@ -275,28 +325,60 @@ export async function addStudentToClass(classId: string, input: NewClassStudent)
       }).session(dbSession);
       if (!classRecord) return;
 
-      const [student] = await Student.create(
-        [
-          {
-            ...input,
-            branch: classRecord.branch,
-            semester: classRecord.semester,
-            section: classRecord.section,
-            academicYear: classRecord.academicYear,
-            isActive: true,
-          }],
-        { session: dbSession }
-      );
-      await Enrollment.create(
-        [{ classId: classRecord._id, studentId: student._id, isActive: true }],
-        { session: dbSession }
-      );
-      studentId = student._id;
+      const matchingStudents = await Student.find({
+        enrollmentNo: input.enrollmentNo,
+      }).session(dbSession);
+      if (matchingStudents.some((matchingStudent) => !matchingStudent.isActive)) {
+        throw new Error(`Student registration ${input.enrollmentNo} is disabled. Reactivate it before enrollment.`);
+      }
+      let student = matchingStudents.find((matchingStudent) => matchingStudent.isActive) || null;
+      if (student && !studentMatchesClassPlacement(student, classRecord)) {
+        throw new Error(`Student ${input.enrollmentNo} is registered under a different academic placement.`);
+      }
+      if (!student) {
+        const [createdStudent] = await Student.create(
+          [
+            {
+              ...input,
+              branch: classRecord.branch,
+              semester: classRecord.semester,
+              section: classRecord.section,
+              academicYear: classRecord.academicYear,
+              isActive: true,
+              portalAccessEnabled: false,
+            }],
+          { session: dbSession }
+        );
+        student = createdStudent;
+      }
+
+      const existingEnrollment = await Enrollment.findOne({
+        classId: classRecord._id,
+        studentId: student._id,
+      }).session(dbSession);
+      if (existingEnrollment?.isActive) {
+        throw new Error('Student is already enrolled in this class.');
+      }
+      if (existingEnrollment) {
+        existingEnrollment.isActive = true;
+        await existingEnrollment.save({ session: dbSession });
+      } else {
+        await Enrollment.create(
+          [{ classId: classRecord._id, studentId: student._id, isActive: true }],
+          { session: dbSession }
+        );
+      }
+      addedStudent = {
+        id: String(student._id),
+        name: student.name,
+        enrollmentNo: student.enrollmentNo,
+        rollNumber: student.rollNumber,
+      };
     });
   } finally {
     await dbSession.endSession();
   }
-  return studentId ? String(studentId) : null;
+  return addedStudent;
 }
 
 export async function updateClass(

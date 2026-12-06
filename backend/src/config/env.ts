@@ -17,6 +17,7 @@ const envSchema = z.object({
   JWT_REFRESH_SECRET: z.string().default('dev_only_change_in_production_refresh_key'),
   JWT_EXPIRES_IN: z.string().default('15m'),
   JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
+  STUDENT_SESSION_IDLE_MINUTES: z.coerce.number().int().min(5).max(10080).default(120),
   BCRYPT_ROUNDS: z.coerce.number().int().min(8).max(14).default(12),
   BLE_SERVICE_UUID: z.string().default('7b9e4c10-4b2a-4d3e-9a8f-1c2d3e4f5a6b'),
   DEFAULT_RSSI_THRESHOLD: z.coerce.number().int().default(-75),

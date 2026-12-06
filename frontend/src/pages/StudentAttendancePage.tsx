@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Clock3, ShieldCheck } from 'lucide-react';
 import { io } from 'socket.io-client';
 import { AttendanceQrScanner, type AttendanceQrValues } from '@/components/attendance/AttendanceQrScanner';
@@ -129,11 +129,13 @@ export function StudentAttendancePage() {
   const { sessionId: routeSessionId = '' } = useParams();
   const sessionId = routeSessionId;
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token') || '';
   const qrCode = searchParams.get('code') || '';
   const hasAttendanceQr = Boolean(sessionId && token && qrCode);
   const [chromeAllowed, setChromeAllowed] = useState<boolean | null>(null);
+  const [studentSessionReady, setStudentSessionReady] = useState(false);
   const [session, setSession] = useState<PublicSession | null>(null);
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [identityStorageUnavailable, setIdentityStorageUnavailable] = useState(false);
@@ -160,6 +162,12 @@ export function StudentAttendancePage() {
   const [backendDistance, setBackendDistance] = useState<number | null>(null);
   const [backendVerified, setBackendVerified] = useState(false);
   const [verifyingLocation, setVerifyingLocation] = useState(false);
+  const redirectToStudentLogin = useCallback(() => {
+    navigate('/student', {
+      replace: true,
+      state: { returnTo: `${location.pathname}${location.search}` },
+    });
+  }, [location.pathname, location.search, navigate]);
 
   useEffect(() => {
     let active = true;
@@ -176,10 +184,40 @@ export function StudentAttendancePage() {
   }, []);
 
   useEffect(() => {
+    if (!hasAttendanceQr) {
+      setStudentSessionReady(true);
+      return;
+    }
+    if (chromeAllowed !== true) return;
+    let active = true;
+    setStudentSessionReady(false);
+    setLoading(true);
+    api.get<{ student: { enrollmentNo: string } }>('/student-portal/me')
+      .then((response) => {
+        if (!active) return;
+        setEnrollmentNo(response.data.student.enrollmentNo);
+        setStudentSessionReady(true);
+      })
+      .catch((sessionError: unknown) => {
+        if (!active) return;
+        if (axios.isAxiosError(sessionError) && sessionError.response?.status === 401) {
+          redirectToStudentLogin();
+          return;
+        }
+        setError(errorMessage(sessionError, 'Unable to verify your student session.'));
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [chromeAllowed, hasAttendanceQr, redirectToStudentLogin]);
+
+  useEffect(() => {
     if (chromeAllowed !== true || !hasAttendanceQr) {
       setLoading(false);
       return;
     }
+    if (!studentSessionReady) return;
 
     let active = true;
     setLoading(true);
@@ -255,6 +293,10 @@ export function StudentAttendancePage() {
         }
       } catch (loadError) {
         if (!active) return;
+        if (axios.isAxiosError(loadError) && loadError.response?.status === 401) {
+          redirectToStudentLogin();
+          return;
+        }
         const { code } = attendanceErrorData(loadError);
         if (code === 'DEVICE_IDENTITY_MISMATCH' || code === 'DEVICE_IDENTITY_REQUIRED') {
           setIdentityPreviouslyInitialized(true);
@@ -270,7 +312,7 @@ export function StudentAttendancePage() {
     return () => {
       active = false;
     };
-  }, [chromeAllowed, hasAttendanceQr, qrCode, sessionId, token]);
+  }, [chromeAllowed, hasAttendanceQr, qrCode, redirectToStudentLogin, sessionId, studentSessionReady, token]);
 
   const handleQrScan = useCallback((values: AttendanceQrValues) => {
     const params = new URLSearchParams({ token: values.token, code: values.code });
@@ -347,6 +389,10 @@ export function StudentAttendancePage() {
       setIdentityNeedsSetup(false);
       setIdentityStorageUnavailable(false);
     } catch (setupError) {
+      if (axios.isAxiosError(setupError) && setupError.response?.status === 401) {
+        redirectToStudentLogin();
+        return;
+      }
       const { code } = attendanceErrorData(setupError);
       if (code === 'DEVICE_IDENTITY_MISMATCH' || code === 'DEVICE_IDENTITY_REQUIRED') {
         setError('This browser identity could not be established. Reopen the link in the browser profile you used before.');
@@ -489,6 +535,10 @@ export function StudentAttendancePage() {
       setLocationStatus('');
     }).catch((verificationError) => {
       if (!active) return;
+      if (axios.isAxiosError(verificationError) && verificationError.response?.status === 401) {
+        redirectToStudentLogin();
+        return;
+      }
       const data = attendanceErrorData(verificationError);
       if (typeof data.details?.distanceInMeters === 'number') {
         setBackendDistance(data.details.distanceInMeters);
@@ -507,7 +557,7 @@ export function StudentAttendancePage() {
     return () => {
       active = false;
     };
-  }, [student, session, location, checkinProof, deviceId, sessionId, token]);
+  }, [student, session, location, checkinProof, deviceId, sessionId, token, redirectToStudentLogin]);
 
   const verifyEnrollment = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -541,6 +591,10 @@ export function StudentAttendancePage() {
       setStudent(response.data.student);
       setStatusMessage('Enrollment verified. Continue to mark attendance.');
     } catch (verificationError) {
+      if (axios.isAxiosError(verificationError) && verificationError.response?.status === 401) {
+        redirectToStudentLogin();
+        return;
+      }
       const { code, already_marked, attendance } = attendanceErrorData(verificationError);
       if (code === 'DEVICE_ALREADY_USED') {
         setDeviceRestricted(true);
@@ -588,6 +642,10 @@ export function StudentAttendancePage() {
       setMarkedStudent(student);
       setStatusMessage('Attendance marked using the current QR code.');
     } catch (markError) {
+      if (axios.isAxiosError(markError) && markError.response?.status === 401) {
+        redirectToStudentLogin();
+        return;
+      }
       const { code, already_marked, attendance } = attendanceErrorData(markError);
       if (code === 'DEVICE_ALREADY_USED') {
         setDeviceRestricted(true);
@@ -792,7 +850,7 @@ export function StudentAttendancePage() {
                       autoComplete="off"
                       autoFocus
                       value={enrollmentNo}
-                      onChange={(event) => setEnrollmentNo(event.target.value)}
+                      readOnly
                       placeholder="e.g. 0133CS241051"
                       maxLength={120}
                       required

@@ -12,6 +12,17 @@ SmartAttend is a multi-role college attendance platform with:
   tokens are stored as SHA-256 hashes and revoked when rotated or logged out.
 - User roles are checked server-side on every protected API request. Admin
   account creation and status changes are restricted to `SUPER_ADMIN`.
+- Student portal sessions use a separate opaque, random, HttpOnly cookie. Only
+  the SHA-256 token hash is stored on the existing Student record. Atomic
+  conditional updates enforce one active session per student; protected student
+  APIs extend an inactivity timeout and reject revoked, expired, or inactive
+  accounts. Admins can revoke sessions or deactivate/reactivate registrations.
+- The `/student` portal uses canonical Student and Enrollment records. Student
+  dashboard APIs derive identity from the authenticated session and only return
+  that student's profile and attendance. Enrollment-number-only login is weak
+  single-factor authentication; no OTP delivery provider is configured.
+- The Chrome browser check is a compatibility prompt only. User-Agent values
+  can be spoofed and are not used to authorize access.
 - The initial Super Admin is created by the explicit `npm run create-admin`
   command; there is no public registration or hard-coded seed account.
 - **No Trust in Device Name Alone**: BLE advertisements carry a dedicated Service UUID and a short-lived, cryptographically random session identifier validated server-side.
@@ -20,6 +31,8 @@ SmartAttend is a multi-role college attendance platform with:
 - **Browser BLE Fallback**: Web Bluetooth (`navigator.bluetooth`) is capability-checked; unsupported browsers/devices receive a clear fallback path.
 
 ## Current Implementation Boundary
-The frontend dashboard and initial authentication foundation exist. Attendance,
-BLE, device enrollment, reporting, and Android behavior described above are
-target design only and must not be treated as implemented or production-tested.
+The frontend dashboard and role authentication are implemented, as are the
+student portal, administrator student-registration management, and server-side
+single-session enforcement. Attendance uses the repository's current rotating
+QR workflow (not Class Code attendance); geofencing and end-to-end integrations
+still need deployment-level testing.

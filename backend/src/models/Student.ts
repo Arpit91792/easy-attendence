@@ -11,6 +11,15 @@ export interface StudentFields {
   section: string;
   academicYear: string;
   isActive: boolean;
+  portalAccessEnabled: boolean;
+  studentSessionTokenHash?: string | null;
+  studentSessionCreatedAt?: Date;
+  studentSessionLastActiveAt?: Date;
+  studentSessionExpiresAt?: Date;
+  studentSessionRevokedAt?: Date | null;
+  studentSessionUserAgent?: string;
+  createdAt?: Date;
+  updatedAt?: Date;
 }
 
 const studentSchema = new Schema<StudentFields>(
@@ -25,6 +34,13 @@ const studentSchema = new Schema<StudentFields>(
     section: { type: String, required: true, trim: true, maxlength: 40 },
     academicYear: { type: String, required: true, trim: true, maxlength: 20 },
     isActive: { type: Boolean, default: true, required: true },
+    portalAccessEnabled: { type: Boolean, default: false, required: true },
+    studentSessionTokenHash: { type: String, select: false, default: null },
+    studentSessionCreatedAt: { type: Date },
+    studentSessionLastActiveAt: { type: Date },
+    studentSessionExpiresAt: { type: Date },
+    studentSessionRevokedAt: { type: Date, default: null },
+    studentSessionUserAgent: { type: String, maxlength: 512 },
   },
   { timestamps: true }
 );
@@ -32,6 +48,13 @@ const studentSchema = new Schema<StudentFields>(
 studentSchema.index(
   { enrollmentNo: 1 },
   { unique: true, partialFilterExpression: { isActive: true } }
+);
+studentSchema.index(
+  { studentSessionTokenHash: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { studentSessionTokenHash: { $type: 'string' } },
+  }
 );
 
 export const Student =

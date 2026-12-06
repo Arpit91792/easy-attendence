@@ -130,7 +130,10 @@ export function DatabaseClassesPage() {
     const studentName = newStudentName.trim().toUpperCase();
     const enrollmentNo = newEnrollmentNo.trim().toUpperCase();
     try {
-      const response = await api.post<{ studentId: string }>(`/classes/${classId}/students`, {
+      const response = await api.post<{
+        studentId: string;
+        student: InstitutionStudent;
+      }>(`/classes/${classId}/students`, {
         name: studentName,
         enrollmentNo,
       });
@@ -138,12 +141,7 @@ export function DatabaseClassesPage() {
         ...current,
         [classId]: [
           ...(current[classId] || []),
-          {
-            id: response.data.studentId,
-            name: studentName,
-            enrollmentNo,
-            rollNumber: enrollmentNo,
-          },
+          response.data.student,
         ],
       }));
       setAddingStudentClassId(null);
@@ -950,7 +948,7 @@ function CreateClassModal({
         }
         if (existingEnrollments.has(enrollmentNo)) {
           issues.push(
-            `Enrollment number ${enrollmentNo} on line ${enrollmentLine.lineNumber} already exists in the database.`
+            `Enrollment number ${enrollmentNo} on line ${enrollmentLine.lineNumber} has a disabled registration. Reactivate it before enrollment.`
           );
           return;
         }
@@ -1036,7 +1034,7 @@ function CreateClassModal({
         const existingRows = students.flatMap((student, index) => {
           const enrollmentNo = student.enrollmentNo.trim().toUpperCase();
           return existingEnrollments.has(enrollmentNo)
-            ? [`Enrollment number ${enrollmentNo} in row ${index + 1} already exists in the database.`]
+            ? [`Enrollment number ${enrollmentNo} in row ${index + 1} has a disabled registration. Reactivate it before enrollment.`]
             : [];
         });
         if (existingRows.length > 0) {
