@@ -446,7 +446,12 @@ function StudentLogin({
           </div>
           <div className="text-center text-sm">
             <span className="text-muted-foreground">New student? </span>
-            <Button type="button" variant="link" className="h-auto p-0" onClick={onRegister}>
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-auto p-0 text-primary underline-offset-4 hover:bg-transparent hover:text-primary hover:underline"
+              onClick={onRegister}
+            >
               Register Here
             </Button>
           </div>
@@ -615,7 +620,12 @@ function StudentRegistration({
           </form>
           <div className="text-center text-sm">
             <span className="text-muted-foreground">Already registered? </span>
-            <Button type="button" variant="link" className="h-auto p-0" onClick={onLogin}>
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-auto p-0 text-primary underline-offset-4 hover:bg-transparent hover:text-primary hover:underline"
+              onClick={onLogin}
+            >
               Existing Student Login
             </Button>
           </div>
