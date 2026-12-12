@@ -351,7 +351,7 @@ export function TeacherClassAttendancePage() {
       await loadSession(response.data.session.sessionId);
       setStartModalOpen(false);
       setShareOpen(true);
-      setNotice('Session started. The live QR code refreshes every second. Students scan it and enter their enrollment number.');
+      setNotice(`Session started. The live QR code refreshes every second. Participants scan it and enter their ${classRecord.kind === 'EVENT' ? classRecord.participantIdentifierLabel || 'identifier' : 'enrollment number'}.`);
     } catch (startError) {
       setError(requestError(startError, 'Unable to start attendance session.'));
     } finally {
@@ -368,7 +368,7 @@ export function TeacherClassAttendancePage() {
       await api.post(`/attendance/sessions/${session.sessionId}/end`);
       setConfirmEnd(false);
       await loadSession(session.sessionId);
-      setNotice('Attendance session ended. Unmarked students are absent.');
+      setNotice(`Attendance session ended. Unmarked ${classRecord?.kind === 'EVENT' ? 'participants' : 'students'} are absent.`);
     } catch (endError) {
       setError(requestError(endError, 'Unable to end attendance session.'));
     } finally {
@@ -428,12 +428,12 @@ export function TeacherClassAttendancePage() {
   const reportSaved = Boolean(session && session.status !== 'ACTIVE' && session.savedAt);
 
   if (loading) {
-    return <p className="py-12 text-center text-sm text-muted-foreground">Loading class…</p>;
+    return <p className="py-12 text-center text-sm text-muted-foreground">Loading class or event…</p>;
   }
   if (!classRecord) {
     return (
       <div className="space-y-4">
-        <p role="alert" className="text-sm text-destructive">{error || 'Class not found.'}</p>
+        <p role="alert" className="text-sm text-destructive">{error || 'Class or event not found.'}</p>
         <Button variant="outline" onClick={() => navigate('/attendance')}>
           <ArrowLeft className="h-4 w-4" /> Back to classes
         </Button>
@@ -449,10 +449,15 @@ export function TeacherClassAttendancePage() {
             <ArrowLeft className="h-4 w-4" /> All classes
           </Button>
           <h1 className="mt-2 text-2xl font-bold tracking-tight">
-            {classRecord.branch} · Semester {classRecord.semester} · Section {classRecord.section}
+            {classRecord.kind === 'EVENT'
+              ? classRecord.eventName || 'Event'
+              : `${classRecord.branch} · Semester ${classRecord.semester} · Section ${classRecord.section}`}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {classRecord.collegeName} · Academic year {classRecord.academicYear} · {classRecord.totalStudents} students
+            {classRecord.collegeName}
+            {classRecord.kind === 'EVENT'
+              ? `${classRecord.eventDate ? ` · ${classRecord.eventDate}` : ''}${classRecord.venue ? ` · ${classRecord.venue}` : ''} · ${classRecord.totalStudents} participants`
+              : ` · Academic year ${classRecord.academicYear} · ${classRecord.totalStudents} students`}
           </p>
         </div>
       </div>
@@ -477,7 +482,9 @@ export function TeacherClassAttendancePage() {
             Attendance controls
           </CardTitle>
           <CardDescription>
-            Classes are reusable; each attendance session is saved independently.
+            {classRecord.kind === 'EVENT'
+              ? 'Events are reusable; each attendance session is saved independently.'
+              : 'Classes are reusable; each attendance session is saved independently.'}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -555,7 +562,7 @@ export function TeacherClassAttendancePage() {
       </Card>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <CountCard label="Total students" value={session?.totals.totalStudents ?? classRecord.totalStudents} />
+        <CountCard label={classRecord.kind === 'EVENT' ? 'Total participants' : 'Total students'} value={session?.totals.totalStudents ?? classRecord.totalStudents} />
         <CountCard label="Present" value={session?.totals.present ?? 0} tone="success" />
         <CountCard label="Absent" value={session?.totals.absent ?? 0} tone="warning" />
         <CountCard label="Pending" value={session?.totals.pending ?? classRecord.totalStudents} />
@@ -564,7 +571,7 @@ export function TeacherClassAttendancePage() {
       <Card>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <CardTitle>Students</CardTitle>
+            <CardTitle>{classRecord.kind === 'EVENT' ? 'Participants' : 'Students'}</CardTitle>
             <CardDescription>
               Attendance percentage: {session?.totals.attendancePercentage ?? 0}%
             </CardDescription>
@@ -579,7 +586,7 @@ export function TeacherClassAttendancePage() {
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 className="pl-9"
-                placeholder="Search enrollment number or name"
+                placeholder={`Search ${classRecord.kind === 'EVENT' ? classRecord.participantIdentifierLabel || 'identifier' : 'enrollment number'} or name`}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
@@ -601,8 +608,8 @@ export function TeacherClassAttendancePage() {
               <thead className="border-b border-border text-xs text-muted-foreground">
                 <tr>
                   <th className="px-3 py-3">#</th>
-                  <th className="px-3 py-3">Enrollment number</th>
-                  <th className="px-3 py-3">Student name</th>
+                  <th className="px-3 py-3">{classRecord.kind === 'EVENT' ? classRecord.participantIdentifierLabel || 'Identifier' : 'Enrollment number'}</th>
+                  <th className="px-3 py-3">{classRecord.kind === 'EVENT' ? 'Participant name' : 'Student name'}</th>
                   <th className="px-3 py-3">Status</th>
                   <th className="px-3 py-3">Bluetooth</th>
                   <th className="px-3 py-3">Marked time</th>
@@ -632,7 +639,7 @@ export function TeacherClassAttendancePage() {
                 {filteredStudents.length === 0 && (
                   <tr>
                     <td colSpan={6} className="py-8 text-center text-muted-foreground">
-                      No students match these filters.
+                      No {classRecord.kind === 'EVENT' ? 'participants' : 'students'} match these filters.
                     </td>
                   </tr>
                 )}
@@ -668,13 +675,17 @@ export function TeacherClassAttendancePage() {
             <header className="border-b border-border p-5">
               <h2 id="start-session-title" className="text-xl font-semibold">Configure attendance session</h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                {classRecord.branch} · Semester {classRecord.semester} · Section {classRecord.section}
+                {classRecord.kind === 'EVENT'
+                  ? classRecord.eventName || 'Event'
+                  : `${classRecord.branch} · Semester ${classRecord.semester} · Section ${classRecord.section}`}
               </p>
             </header>
             <form onSubmit={startSession} className="space-y-4 p-5">
               <label className="block space-y-1.5 text-sm font-medium">
-                Class
-                <Input value={`${classRecord.branch} · Semester ${classRecord.semester} · Section ${classRecord.section}`} readOnly />
+                {classRecord.kind === 'EVENT' ? 'Event' : 'Class'}
+                <Input value={classRecord.kind === 'EVENT'
+                  ? classRecord.eventName || 'Event'
+                  : `${classRecord.branch} · Semester ${classRecord.semester} · Section ${classRecord.section}`} readOnly />
               </label>
               {classRecord.subjects.length > 0 ? (
                 <label className="block space-y-1.5 text-sm font-medium">
@@ -723,7 +734,7 @@ export function TeacherClassAttendancePage() {
           <section role="alertdialog" aria-modal="true" aria-labelledby="end-session-title" className="w-full max-w-md rounded-2xl border border-border bg-background p-5 shadow-2xl">
             <h2 id="end-session-title" className="text-lg font-semibold">End attendance?</h2>
             <p className="mt-2 text-sm text-muted-foreground">
-              Are you sure you want to end this attendance session? Remaining students will be marked absent.
+              Are you sure you want to end this attendance session? Remaining {classRecord.kind === 'EVENT' ? 'participants' : 'students'} will be marked absent.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <Button variant="outline" onClick={() => setConfirmEnd(false)}>Cancel</Button>

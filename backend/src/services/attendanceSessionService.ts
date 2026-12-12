@@ -20,7 +20,7 @@ import {
 
 type PopulatedClass = Pick<
   AcademicClassFields,
-  'collegeName' | 'branch' | 'semester' | 'section' | 'academicYear'
+  'kind' | 'eventName' | 'collegeName' | 'branch' | 'semester' | 'section' | 'academicYear'
 > & { _id: Types.ObjectId };
 type PopulatedSubject = Pick<SubjectFields, 'name' | 'code'> & {
   _id: Types.ObjectId;
@@ -287,6 +287,41 @@ async function getActiveSession(sessionId: string, publicToken?: string) {
 }
 
 async function findEnrolledStudent(classId: Types.ObjectId, enrollmentNo: string) {
+  const classRecord = await AcademicClass.findById(classId)
+    .select('kind participantIdentifierLabel')
+    .lean();
+  if (!classRecord) {
+    throw new AttendanceWorkflowError('The selected class or event is unavailable.', 404, 'CLASS_NOT_FOUND');
+  }
+  if (classRecord.kind === 'EVENT') {
+    const identifierKey = enrollmentNo.trim().toLowerCase();
+    const enrollment = await Enrollment.findOne({
+      classId,
+      participantIdentifierKey: identifierKey,
+      isActive: true,
+    }).lean();
+    if (!enrollment?.participantIdentifier) {
+      throw new AttendanceWorkflowError(
+        `Invalid ${classRecord.participantIdentifierLabel || 'participant identifier'}.`,
+        404,
+        'INVALID_ENROLLMENT'
+      );
+    }
+    const student = await Student.findOne({ _id: enrollment.studentId, isActive: true }).lean();
+    if (!student) {
+      throw new AttendanceWorkflowError(
+        'This participant is not registered in the selected event.',
+        403,
+        'WRONG_CLASS'
+      );
+    }
+    return {
+      ...student,
+      enrollmentNo: enrollment.participantIdentifier,
+      rollNumber: enrollment.participantIdentifier,
+    };
+  }
+
   const student = await Student.findOne({
     enrollmentNo: enrollmentNo.trim().toUpperCase(),
     isActive: true,
@@ -464,7 +499,7 @@ export async function getActiveSessionsForTeacher(teacherId: string) {
   })
     .populate<{ classId: PopulatedClass | null }>(
       'classId',
-      'collegeName branch semester section academicYear'
+      'kind eventName collegeName branch semester section academicYear'
     )
     .populate<{ subjectId: PopulatedSubject | null }>('subjectId', 'name code')
     .select('+publicToken')
@@ -474,7 +509,9 @@ export async function getActiveSessionsForTeacher(teacherId: string) {
     id: session.sessionId,
     classId: session.classId ? String(session.classId._id) : '',
     className: session.classId
-      ? `${session.classId.branch} · Semester ${session.classId.semester} · Section ${session.classId.section}`
+      ? session.classId.kind === 'EVENT'
+        ? session.classId.eventName || 'Event'
+        : `${session.classId.branch} · Semester ${session.classId.semester} · Section ${session.classId.section}`
       : 'Class',
     subjectName: session.subjectId?.name || 'Subject',
     startedAt: session.startedAt,
@@ -569,7 +606,9 @@ export async function getPublicSession(
   });
   timestamp = validateQrCode(sessionId, session.publicTokenHash, qrCode);
   const [classRecord, subject, teacher] = await Promise.all([
-    AcademicClass.findById(session.classId).select('collegeName branch semester section geofencing').lean(),
+    AcademicClass.findById(session.classId)
+      .select('kind eventName eventDescription eventDate venue participantIdentifierLabel collegeName branch semester section geofencing')
+      .lean(),
     Subject.findById(session.subjectId).select('name code').lean(),
     User.findById(session.teacherId).select('name').lean(),
   ]);
@@ -588,6 +627,12 @@ export async function getPublicSession(
       },
       sessionId,
       collegeName: classRecord.collegeName,
+      kind: classRecord.kind || 'CLASS',
+      eventName: classRecord.eventName,
+      eventDescription: classRecord.eventDescription,
+      eventDate: classRecord.eventDate,
+      venue: classRecord.venue,
+      participantIdentifierLabel: classRecord.participantIdentifierLabel,
       branch: classRecord.branch,
       semester: classRecord.semester,
       section: classRecord.section,
@@ -611,6 +656,12 @@ export async function getPublicSession(
     checkinProof: createQrCheckinProof(sessionId),
     sessionId,
     collegeName: classRecord.collegeName,
+    kind: classRecord.kind || 'CLASS',
+    eventName: classRecord.eventName,
+    eventDescription: classRecord.eventDescription,
+    eventDate: classRecord.eventDate,
+    venue: classRecord.venue,
+    participantIdentifierLabel: classRecord.participantIdentifierLabel,
     branch: classRecord.branch,
     semester: classRecord.semester,
     section: classRecord.section,
@@ -1171,15 +1222,28 @@ async function closeSession(sessionId: string, teacherId?: string, expired = fal
             .session(dbSession))
             .map((enrollment) => enrollment.studentId);
       const students = await Student.find({ _id: { $in: rosterIds } }).session(dbSession);
+      const participantEnrollments = await Enrollment.find({
+        classId: session.classId,
+        studentId: { $in: rosterIds },
+      })
+        .select('studentId participantIdentifier')
+        .session(dbSession)
+        .lean();
+      const identifierByStudent = new Map(
+        participantEnrollments
+          .filter((enrollment) => enrollment.participantIdentifier)
+          .map((enrollment) => [String(enrollment.studentId), enrollment.participantIdentifier as string])
+      );
       const existing = await AttendanceRecord.find({ sessionId }).select('studentId').session(dbSession);
       const existingIds = new Set(existing.map((record) => String(record.studentId)));
       const absentRecords = students.flatMap((student) => {
         if (existingIds.has(String(student._id))) return [];
+        const identifier = identifierByStudent.get(String(student._id));
         return [{
           sessionId,
           studentId: student._id,
-          rollNumber: student.rollNumber,
-          enrollmentNo: student.enrollmentNo,
+          rollNumber: identifier || student.rollNumber,
+          enrollmentNo: identifier || student.enrollmentNo,
           studentName: student.name,
           status: 'ABSENT' as const,
           bluetoothVerified: false,
@@ -1242,7 +1306,7 @@ export async function getAttendanceSessionReport(sessionId: string) {
   const session = await AttendanceSession.findOne({ sessionId })
     .populate<{ classId: PopulatedClass | null }>(
       'classId',
-      'collegeName branch semester section academicYear'
+      'kind eventName collegeName branch semester section academicYear'
     )
     .populate<{ subjectId: PopulatedSubject | null }>('subjectId', 'name code')
     .populate<{ teacherId: PopulatedTeacher | null }>('teacherId', 'name')
@@ -1261,15 +1325,27 @@ export async function getAttendanceSessionReport(sessionId: string) {
     : (await Enrollment.find({ classId, isActive: true }).select('studentId').lean())
         .map((enrollment) => enrollment.studentId);
   const roster = await Student.find({ _id: { $in: rosterIds } }).lean();
+  const participantEnrollments = await Enrollment.find({
+    classId,
+    studentId: { $in: rosterIds },
+  })
+    .select('studentId participantIdentifier')
+    .lean();
+  const identifierByStudent = new Map(
+    participantEnrollments
+      .filter((enrollment) => enrollment.participantIdentifier)
+      .map((enrollment) => [String(enrollment.studentId), enrollment.participantIdentifier as string])
+  );
   const recordByStudent = new Map(
     records.map((record) => [String(record.studentId), record])
   );
   const students = roster.map((student) => {
     const record = recordByStudent.get(String(student._id));
+    const identifier = identifierByStudent.get(String(student._id));
     return {
       id: String(student._id),
-      rollNumber: student.rollNumber,
-      enrollmentNo: student.enrollmentNo,
+      rollNumber: identifier || student.rollNumber,
+      enrollmentNo: identifier || student.enrollmentNo,
       name: student.name,
       status: record?.status || (session.status === 'ACTIVE' ? 'PENDING' : 'ABSENT'),
       bluetoothVerified: record?.bluetoothVerified || false,
@@ -1295,6 +1371,8 @@ export async function getAttendanceSessionReport(sessionId: string) {
           ? String(teacherDetails._id)
           : String(teacherDetails),
       collegeName: String(populatedField(classDetails, 'collegeName') || ''),
+      kind: String(populatedField(classDetails, 'kind') || 'CLASS'),
+      eventName: String(populatedField(classDetails, 'eventName') || ''),
       branch: String(populatedField(classDetails, 'branch') || ''),
       semester: String(populatedField(classDetails, 'semester') || ''),
       section: String(populatedField(classDetails, 'section') || ''),
@@ -1326,7 +1404,7 @@ async function getAttendanceHistory(query: Record<string, unknown>, limit?: numb
   const sessionsQuery = AttendanceSession.find(query)
     .populate<{ classId: PopulatedClass | null }>(
       'classId',
-      'collegeName branch semester section academicYear'
+      'kind eventName collegeName branch semester section academicYear'
     )
     .populate<{ subjectId: PopulatedSubject | null }>('subjectId', 'name code')
     .populate<{ teacherId: PopulatedTeacher | null }>('teacherId', 'name')
@@ -1358,6 +1436,8 @@ async function getAttendanceHistory(query: Record<string, unknown>, limit?: numb
           ? String(classDetails._id)
           : String(classDetails),
       collegeName: String(populatedField(classDetails, 'collegeName') || ''),
+      kind: String(populatedField(classDetails, 'kind') || 'CLASS'),
+      eventName: String(populatedField(classDetails, 'eventName') || ''),
       branch: String(populatedField(classDetails, 'branch') || ''),
       semester: String(populatedField(classDetails, 'semester') || ''),
       section: String(populatedField(classDetails, 'section') || ''),
@@ -1574,6 +1654,14 @@ export async function updateTeacherAttendanceRecord(
       if (!student) {
         throw new AttendanceWorkflowError('Student not found.', 404, 'NOT_FOUND');
       }
+      const enrollment = await Enrollment.findOne({
+        classId: session.classId,
+        studentId: studentObjectId,
+      })
+        .select('participantIdentifier')
+        .session(dbSession)
+        .lean();
+      const participantIdentifier = enrollment?.participantIdentifier;
 
       const record = await AttendanceRecord.findOne({ sessionId, studentId: studentObjectId })
         .session(dbSession);
@@ -1588,8 +1676,8 @@ export async function updateTeacherAttendanceRecord(
         await AttendanceRecord.create([{
           sessionId,
           studentId: studentObjectId,
-          rollNumber: student.rollNumber,
-          enrollmentNo: student.enrollmentNo,
+          rollNumber: participantIdentifier || student.rollNumber,
+          enrollmentNo: participantIdentifier || student.enrollmentNo,
           studentName: student.name,
           status,
           bluetoothVerified: false,
@@ -1615,7 +1703,7 @@ export async function updateTeacherAttendanceRecord(
           details: {
             previousStatus: previousStatus || 'PENDING',
             status,
-            enrollmentNo: student.enrollmentNo,
+            enrollmentNo: participantIdentifier || student.enrollmentNo,
           },
         }], { session: dbSession });
       }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AttendanceRecord } from '../src/models/AttendanceRecord';
+import { Enrollment } from '../src/models/Enrollment';
 import { calculateDistanceMeters, validateLocationInput } from '../src/services/geofencingService';
 import { classifyAttendanceConflict } from '../src/services/attendanceConflict';
 import {
@@ -162,6 +163,18 @@ test('the attendance schema declares both required compound unique indexes', () 
     keys.studentId === 1 &&
     options.unique === true
   ));
+});
+
+test('event participant identifiers are unique within each active event', () => {
+  const identifierIndex = Enrollment.schema.indexes().find(([keys, options]) =>
+    keys.classId === 1 &&
+    keys.participantIdentifierKey === 1 &&
+    options.unique === true &&
+    options.partialFilterExpression?.isActive === true &&
+    options.partialFilterExpression?.participantIdentifierKey?.$type === 'string'
+  );
+  assert.ok(identifierIndex);
+  assert.equal(Enrollment.schema.path('participantIdentifier')?.instance, 'String');
 });
 
 test('QR codes from one session validate only against that session ID', () => {

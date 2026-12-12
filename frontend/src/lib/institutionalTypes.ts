@@ -25,11 +25,17 @@ export interface InstitutionSubject {
 
 export interface InstitutionClass {
   id: string;
+  kind?: 'CLASS' | 'EVENT';
   collegeName: string;
   branch: string;
   semester: string;
   section: string;
   academicYear: string;
+  eventName?: string;
+  eventDescription?: string;
+  eventDate?: string;
+  venue?: string;
+  participantIdentifierLabel?: string;
   teachers: InstitutionTeacher[];
   subjects: InstitutionSubject[];
   totalStudents: number;

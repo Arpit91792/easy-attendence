@@ -1,4 +1,5 @@
 import mongoose, { Types } from 'mongoose';
+import { randomUUID } from 'node:crypto';
 import { AcademicClass, AcademicClassFields } from '../models/AcademicClass';
 import { Enrollment } from '../models/Enrollment';
 import { Student, StudentFields } from '../models/Student';
@@ -23,13 +24,15 @@ type ClassOutputRecord = Omit<AcademicClassFields, 'teacherIds' | 'subjectIds'> 
 
 export interface NewClassStudent {
   rollNumber: string;
-  enrollmentNo: string;
+  enrollmentNo?: string;
   name: string;
   email?: string;
   mobileNumber?: string;
+  participantIdentifier?: string;
 }
 
 export interface NewClassInput {
+  kind?: 'CLASS' | 'EVENT';
   collegeName: string;
   branch: string;
   semester: string;
@@ -44,6 +47,11 @@ export interface NewClassInput {
     longitude?: number;
     radius: number;
   };
+  eventName?: string;
+  eventDescription?: string;
+  eventDate?: string;
+  venue?: string;
+  participantIdentifierLabel?: string;
 }
 
 function objectFields(value: unknown): Record<string, unknown> | null {
@@ -86,11 +94,17 @@ function classOutput(
   });
   return {
     id: String(classRecord._id),
+    kind: classRecord.kind || 'CLASS',
     collegeName: classRecord.collegeName,
-    branch: classRecord.branch,
-    semester: classRecord.semester,
-    section: classRecord.section,
+    branch: classRecord.kind === 'EVENT' ? 'EVENT' : classRecord.branch,
+    semester: classRecord.kind === 'EVENT' ? '' : classRecord.semester,
+    section: classRecord.kind === 'EVENT' ? '' : classRecord.section,
     academicYear: classRecord.academicYear,
+    eventName: classRecord.eventName,
+    eventDescription: classRecord.eventDescription,
+    eventDate: classRecord.eventDate,
+    venue: classRecord.venue,
+    participantIdentifierLabel: classRecord.participantIdentifierLabel,
     teachers,
     subjects,
     totalStudents,
@@ -167,7 +181,9 @@ export async function getClassForUser(
     return [{
       id: String(student._id),
       rollNumber: student.rollNumber,
-      enrollmentNo: student.enrollmentNo,
+      enrollmentNo: classRecord.kind === 'EVENT'
+        ? enrollment.participantIdentifier || ''
+        : student.enrollmentNo,
       name: student.name,
     }];
   });
@@ -221,11 +237,17 @@ export async function createClass(input: NewClassInput, createdBy: string) {
       const [classRecord] = await AcademicClass.create(
         [
           {
+            kind: input.kind || 'CLASS',
             collegeName: input.collegeName,
             branch: input.branch,
             semester: input.semester,
-            section: input.section,
+            section: input.kind === 'EVENT' ? `EVENT-${new Types.ObjectId().toString()}` : input.section,
             academicYear: input.academicYear,
+            eventName: input.eventName,
+            eventDescription: input.eventDescription,
+            eventDate: input.eventDate,
+            venue: input.venue,
+            participantIdentifierLabel: input.participantIdentifierLabel,
             teacherIds,
             subjectIds,
             createdBy: new Types.ObjectId(createdBy),
@@ -237,20 +259,33 @@ export async function createClass(input: NewClassInput, createdBy: string) {
       createdClassId = classRecord._id;
 
       if (input.students.length > 0) {
-        const studentFields: StudentFields[] = input.students.map((student) => ({
+        const studentFields: StudentFields[] = input.students.map((student) => {
+          const internalEnrollmentNo = input.kind === 'EVENT'
+            ? `EVENT-${classRecord._id}-${randomUUID()}`
+            : student.enrollmentNo || '';
+          return {
           ...student,
+          rollNumber: input.kind === 'EVENT' ? internalEnrollmentNo : student.rollNumber,
+          enrollmentNo: internalEnrollmentNo,
           branch: input.branch,
           semester: input.semester,
           section: input.section,
           academicYear: input.academicYear,
           isActive: true,
-        }));
+          };
+        });
         const students = await Student.insertMany(studentFields, { session: dbSession });
         await Enrollment.insertMany(
-          students.map((student) => ({
+          students.map((student, index) => ({
             classId: classRecord._id,
             studentId: student._id,
             isActive: true,
+            ...(input.kind === 'EVENT'
+              ? {
+                  participantIdentifier: input.students[index].participantIdentifier,
+                  participantIdentifierKey: input.students[index].participantIdentifier?.trim().toLowerCase(),
+                }
+              : {}),
           })),
           { session: dbSession }
         );
@@ -274,11 +309,23 @@ export async function addStudentToClass(classId: string, input: NewClassStudent)
         isActive: true,
       }).session(dbSession);
       if (!classRecord) return;
-
+      const eventIdentifier = input.participantIdentifier?.trim();
+      const eventIdentifierKey = eventIdentifier?.toLowerCase();
+      if (classRecord.kind === 'EVENT' && !eventIdentifier) {
+        throw new Error('An event participant identifier is required.');
+      }
+      if (classRecord.kind !== 'EVENT' && !input.enrollmentNo) {
+        throw new Error('An enrollment number is required.');
+      }
+      const internalEnrollmentNo = classRecord.kind === 'EVENT'
+        ? `EVENT-${classRecord._id}-${randomUUID()}`
+        : input.enrollmentNo || '';
       const [student] = await Student.create(
         [
           {
             ...input,
+            rollNumber: internalEnrollmentNo,
+            enrollmentNo: internalEnrollmentNo,
             branch: classRecord.branch,
             semester: classRecord.semester,
             section: classRecord.section,
@@ -288,7 +335,17 @@ export async function addStudentToClass(classId: string, input: NewClassStudent)
         { session: dbSession }
       );
       await Enrollment.create(
-        [{ classId: classRecord._id, studentId: student._id, isActive: true }],
+        [{
+          classId: classRecord._id,
+          studentId: student._id,
+          isActive: true,
+          ...(classRecord.kind === 'EVENT'
+            ? {
+                participantIdentifier: eventIdentifier,
+                participantIdentifierKey: eventIdentifierKey,
+              }
+            : {}),
+        }],
         { session: dbSession }
       );
       studentId = student._id;

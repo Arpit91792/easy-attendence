@@ -63,14 +63,18 @@ export function TeacherAttendancePage() {
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
                     <ClipboardCheck className="h-5 w-5 text-primary" />
-                    {classRecord.branch} · Semester {classRecord.semester} · Section {classRecord.section}
+                    {classRecord.kind === 'EVENT'
+                      ? classRecord.eventName || 'Event'
+                      : `${classRecord.branch} · Semester ${classRecord.semester} · Section ${classRecord.section}`}
                   </CardTitle>
                   <CardDescription className="mt-1">
                     {classRecord.collegeName} · {classRecord.academicYear}
                   </CardDescription>
                   <CardDescription className="mt-1">
                     {classRecord.totalStudents}{' '}
-                    {classRecord.totalStudents === 1 ? 'student' : 'students'}
+                    {classRecord.kind === 'EVENT'
+                      ? (classRecord.totalStudents === 1 ? 'participant' : 'participants')
+                      : (classRecord.totalStudents === 1 ? 'student' : 'students')}
                   </CardDescription>
                 </CardHeader>
               </button>

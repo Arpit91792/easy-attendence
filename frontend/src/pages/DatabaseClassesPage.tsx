@@ -19,6 +19,7 @@ import {
 } from '@/lib/institutionalTypes';
 
 interface ClassDraft {
+  kind: 'CLASS' | 'EVENT';
   collegeName: string;
   branch: string;
   semester: string;
@@ -28,6 +29,12 @@ interface ClassDraft {
     enrollmentNo: string;
     name: string;
   }>;
+  eventName?: string;
+  eventDescription?: string;
+  eventDate?: string;
+  venue?: string;
+  identifierType?: string;
+  customIdentifierLabel?: string;
   geofencing: {
     enabled: boolean;
     latitude?: number;
@@ -116,7 +123,7 @@ export function DatabaseClassesPage() {
         [classId]: response.data.class.students || [],
       }));
     } catch (requestError) {
-      setError(getErrorMessage(requestError, 'Unable to load class students.'));
+      setError(getErrorMessage(requestError, 'Unable to load class or event participants.'));
       setExpandedClassId((current) => current === classId ? null : current);
     } finally {
       setLoadingStudentsClassId((current) => current === classId ? null : current);
@@ -128,11 +135,15 @@ export function DatabaseClassesPage() {
     setNotice('');
     setSavingStudentClassId(classId);
     const studentName = newStudentName.trim().toUpperCase();
-    const enrollmentNo = newEnrollmentNo.trim().toUpperCase();
+    const classRecord = classes.find((item) => item.id === classId);
+    const isEvent = classRecord?.kind === 'EVENT';
+    const enrollmentNo = isEvent ? newEnrollmentNo.trim() : newEnrollmentNo.trim().toUpperCase();
     try {
       const response = await api.post<{ studentId: string }>(`/classes/${classId}/students`, {
         name: studentName,
-        enrollmentNo,
+        ...(isEvent
+          ? { participantIdentifier: enrollmentNo }
+          : { enrollmentNo }),
       });
       setStudentsByClass((current) => ({
         ...current,
@@ -162,7 +173,24 @@ export function DatabaseClassesPage() {
     setNotice('');
     setSaving(true);
     try {
-      const response = await api.post<{ classId: string }>('/classes', draft);
+      const payload = draft.kind === 'EVENT'
+        ? {
+            kind: draft.kind,
+            collegeName: draft.collegeName,
+            eventName: draft.eventName,
+            eventDescription: draft.eventDescription,
+            eventDate: draft.eventDate,
+            venue: draft.venue,
+            identifierType: draft.identifierType,
+            customIdentifierLabel: draft.customIdentifierLabel,
+            participants: draft.students.map(({ name, enrollmentNo }) => ({
+              name,
+              identifier: enrollmentNo,
+            })),
+            geofencing: draft.geofencing,
+          }
+        : draft;
+      const response = await api.post<{ classId: string }>('/classes', payload);
       setCreateOpen(false);
       await loadData();
       const classId = response.data.classId;
@@ -175,7 +203,9 @@ export function DatabaseClassesPage() {
         }));
         setExpandedClassId(classId);
       } catch (requestError) {
-        setError(`Class saved, but its student list could not be loaded. ${getErrorMessage(requestError, 'Refresh the class to try again.')}`);
+        const savedNoun = draft.kind === 'EVENT' ? 'Event' : 'Class';
+        const listNoun = draft.kind === 'EVENT' ? 'participant' : 'student';
+        setError(`${savedNoun} saved, but its ${listNoun} list could not be loaded. ${getErrorMessage(requestError, 'Refresh the class to try again.')}`);
       } finally {
         setLoadingStudentsClassId((current) => current === classId ? null : current);
       }
@@ -209,7 +239,7 @@ export function DatabaseClassesPage() {
     try {
       await api.delete(`/classes/${classRecord.id}`);
       setConfirmClassId(null);
-      setNotice('Class archived. Attendance history is retained.');
+      setNotice(`${classRecord.kind === 'EVENT' ? 'Event' : 'Class'} archived. Attendance history is retained.`);
       await loadData();
     } catch (requestError) {
       setError(getErrorMessage(requestError, 'Unable to delete class.'));
@@ -229,7 +259,9 @@ export function DatabaseClassesPage() {
         [classId]: (current[classId] || []).filter((item) => item.id !== student.id),
       }));
       setConfirmStudentId(null);
-      setNotice('Student removed from the class.');
+      setNotice(classes.find((item) => item.id === classId)?.kind === 'EVENT'
+        ? 'Participant removed from the event.'
+        : 'Student removed from the class.');
       await loadData();
     } catch (requestError) {
       setError(getErrorMessage(requestError, 'Unable to remove student.'));
@@ -370,14 +402,21 @@ export function DatabaseClassesPage() {
               <CardHeader className="flex flex-row items-start justify-between gap-4">
                 <div className="min-w-0">
                   <CardTitle className="text-lg">
-                    {classRecord.branch} · Semester {classRecord.semester} · Section {classRecord.section}
+                    {classRecord.kind === 'EVENT'
+                      ? classRecord.eventName || 'Event'
+                      : `${classRecord.branch} · Semester ${classRecord.semester} · Section ${classRecord.section}`}
                   </CardTitle>
                   <CardDescription className="mt-1">
-                    {classRecord.collegeName} · {classRecord.academicYear}
+                    {classRecord.collegeName}
+                    {classRecord.kind === 'EVENT'
+                      ? `${classRecord.eventDate ? ` · ${classRecord.eventDate}` : ''}${classRecord.venue ? ` · ${classRecord.venue}` : ''}`
+                      : ` · ${classRecord.academicYear}`}
                   </CardDescription>
                   <div className="mt-3 flex flex-wrap gap-2">
                     <Badge variant="secondary">
-                      {classRecord.totalStudents} {classRecord.totalStudents === 1 ? 'student' : 'students'}
+                      {classRecord.totalStudents} {classRecord.kind === 'EVENT'
+                        ? (classRecord.totalStudents === 1 ? 'participant' : 'participants')
+                        : (classRecord.totalStudents === 1 ? 'student' : 'students')}
                     </Badge>
                     <Badge variant={classRecord.geofencing?.enabled ? 'success' : 'secondary'}>
                       {classRecord.geofencing?.enabled
@@ -387,7 +426,7 @@ export function DatabaseClassesPage() {
                   </div>
                 </div>
                 <div className="flex shrink-0 gap-1">
-                  <Button
+                  {classRecord.kind !== 'EVENT' && <Button
                     variant="ghost"
                     size="icon"
                     aria-label={`Edit ${classRecord.branch} section ${classRecord.section}`}
@@ -395,12 +434,12 @@ export function DatabaseClassesPage() {
                     onClick={() => setEditingClass(classRecord)}
                   >
                     <Pencil className="h-4 w-4" />
-                  </Button>
+                  </Button>}
                   <Button
                     variant="ghost"
                     size="icon"
-                    aria-label={`Delete ${classRecord.branch} section ${classRecord.section}`}
-                    title="Delete class"
+                    aria-label={`Delete ${classRecord.kind === 'EVENT' ? classRecord.eventName || 'event' : `${classRecord.branch} section ${classRecord.section}`}`}
+                    title={classRecord.kind === 'EVENT' ? 'Delete event' : 'Delete class'}
                     onClick={() => setConfirmClassId(classRecord.id)}
                   >
                     <Trash2 className="h-4 w-4 text-destructive" />
@@ -424,7 +463,7 @@ export function DatabaseClassesPage() {
                         }}
                       >
                         <UserPlus className="h-4 w-4" />
-                        Add student
+                        Add {classRecord.kind === 'EVENT' ? 'participant' : 'student'}
                       </Button>
                     </div>
                     {addingStudentClassId === classRecord.id && (
@@ -446,10 +485,14 @@ export function DatabaseClassesPage() {
                           />
                         </label>
                         <label className="space-y-1 text-xs font-medium">
-                          Enrollment number
+                          {classRecord.kind === 'EVENT'
+                            ? classRecord.participantIdentifierLabel || 'Participant identifier'
+                            : 'Enrollment number'}
                           <Input
                             value={newEnrollmentNo}
-                            onChange={(event) => setNewEnrollmentNo(event.target.value.toUpperCase())}
+                            onChange={(event) => setNewEnrollmentNo(classRecord.kind === 'EVENT'
+                              ? event.target.value
+                              : event.target.value.toUpperCase())}
                             required
                             maxLength={120}
                           />
@@ -474,13 +517,13 @@ export function DatabaseClassesPage() {
                       {loadingStudentsClassId === classRecord.id ? (
                         <p className="py-4 text-sm text-muted-foreground">Loading students…</p>
                       ) : (studentsByClass[classRecord.id] || []).length === 0 ? (
-                        <p className="py-4 text-sm text-muted-foreground">No students have been enrolled.</p>
+                        <p className="py-4 text-sm text-muted-foreground">No {classRecord.kind === 'EVENT' ? 'participants' : 'students'} have been enrolled.</p>
                       ) : (
                         <table className="w-full min-w-[320px] text-left text-sm">
                           <thead className="border-b border-border text-xs text-muted-foreground">
                             <tr>
-                              <th className="px-2 py-2">Enrollment number</th>
-                              <th className="px-2 py-2">Student name</th>
+                              <th className="px-2 py-2">{classRecord.kind === 'EVENT' ? classRecord.participantIdentifierLabel || 'Identifier' : 'Enrollment number'}</th>
+                              <th className="px-2 py-2">{classRecord.kind === 'EVENT' ? 'Participant name' : 'Student name'}</th>
                               <th className="px-2 py-2 text-right">Action</th>
                             </tr>
                           </thead>
@@ -538,7 +581,7 @@ export function DatabaseClassesPage() {
                 {confirmClassId === classRecord.id && (
                   <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3">
                     <p className="text-sm">
-                      Archive this class? Existing attendance history will be retained.
+                      Archive this {classRecord.kind === 'EVENT' ? 'event' : 'class'}? Existing attendance history will be retained.
                     </p>
                     <div className="mt-2 flex gap-2">
                       <Button
@@ -853,9 +896,16 @@ function CreateClassModal({
   onClose: () => void;
   onSave: (draft: ClassDraft) => Promise<void>;
 }) {
+  const [kind, setKind] = useState<'CLASS' | 'EVENT'>('CLASS');
   const [branch, setBranch] = useState('');
   const [semester, setSemester] = useState('');
   const [section, setSection] = useState('');
+  const [eventName, setEventName] = useState('');
+  const [eventDescription, setEventDescription] = useState('');
+  const [eventDate, setEventDate] = useState('');
+  const [venue, setVenue] = useState('');
+  const [identifierType, setIdentifierType] = useState('Registration ID');
+  const [customIdentifierLabel, setCustomIdentifierLabel] = useState('');
   const [students, setStudents] = useState<StudentFormEntry[]>([]);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkEnrollmentText, setBulkEnrollmentText] = useState('');
@@ -898,25 +948,32 @@ function CreateClassModal({
       return;
     }
 
-    const normalizedEnrollments = enrollmentLines.map(({ value }) => value.toUpperCase());
+    const normalizeIdentifier = (value: string) =>
+      kind === 'CLASS' ? value.trim().toUpperCase() : value.trim();
+    const identifierKey = (value: string) =>
+      kind === 'CLASS' ? value.toUpperCase() : value.toLowerCase();
+    const normalizedEnrollments = enrollmentLines.map(({ value }) => normalizeIdentifier(value));
     const enrollmentLineNumbers = new Map<string, number[]>();
     normalizedEnrollments.forEach((enrollmentNo, index) => {
-      const positions = enrollmentLineNumbers.get(enrollmentNo) || [];
+      const key = identifierKey(enrollmentNo);
+      const positions = enrollmentLineNumbers.get(key) || [];
       positions.push(enrollmentLines[index].lineNumber);
-      enrollmentLineNumbers.set(enrollmentNo, positions);
+      enrollmentLineNumbers.set(key, positions);
     });
 
     setGeneratingStudents(true);
     try {
-      const response = await api.post<{ enrollmentNumbers: string[] }>(
-        '/classes/students/check-enrollments',
-        { enrollmentNumbers: normalizedEnrollments }
-      );
+      const response = kind === 'CLASS'
+        ? await api.post<{ enrollmentNumbers: string[] }>(
+            '/classes/students/check-enrollments',
+            { enrollmentNumbers: normalizedEnrollments }
+          )
+        : null;
       const existingEnrollments = new Set(
-        response.data.enrollmentNumbers.map((enrollmentNo) => enrollmentNo.trim().toUpperCase())
+        (response?.data.enrollmentNumbers || []).map((enrollmentNo) => enrollmentNo.trim().toUpperCase())
       );
       const currentEnrollments = new Set(
-        students.map(({ enrollmentNo }) => enrollmentNo.trim().toUpperCase()).filter(Boolean)
+        students.map(({ enrollmentNo }) => identifierKey(enrollmentNo.trim())).filter(Boolean)
       );
       const issues: string[] = [];
       const validStudents: Array<{ name: string; enrollmentNo: string }> = [];
@@ -924,31 +981,40 @@ function CreateClassModal({
       enrollmentLines.forEach((enrollmentLine, index) => {
         const enrollmentNo = normalizedEnrollments[index];
         const name = nameLines[index].value.replace(/\s+/g, ' ');
-        const repeatedLines = enrollmentLineNumbers.get(enrollmentNo) || [];
+        const key = identifierKey(enrollmentNo);
+        const repeatedLines = enrollmentLineNumbers.get(key) || [];
 
         if (repeatedLines.length > 1) {
           if (repeatedLines[0] === enrollmentLine.lineNumber) {
             issues.push(
-              `Enrollment number ${enrollmentNo} is duplicated on pasted lines ${repeatedLines.join(', ')}; all copies were skipped.`
+              `${kind === 'CLASS' ? 'Enrollment number' : (identifierType === 'Custom Identifier' ? customIdentifierLabel || 'Identifier' : identifierType)} ${enrollmentNo} is duplicated on pasted lines ${repeatedLines.join(', ')}; all copies were skipped.`
             );
           }
           return;
         }
         if (enrollmentNo.length > 120) {
-          issues.push(`Enrollment number on line ${enrollmentLine.lineNumber} exceeds 120 characters.`);
+          issues.push(`Identifier on line ${enrollmentLine.lineNumber} exceeds 120 characters.`);
+          return;
+        }
+        if (
+          kind === 'EVENT' &&
+          identifierType === 'Email Address' &&
+          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(enrollmentNo)
+        ) {
+          issues.push(`Email address on line ${enrollmentLine.lineNumber} is invalid.`);
           return;
         }
         if (name.length < 2 || name.length > 120) {
           issues.push(`Student name on line ${nameLines[index].lineNumber} must contain 2–120 characters.`);
           return;
         }
-        if (currentEnrollments.has(enrollmentNo)) {
+        if (currentEnrollments.has(key)) {
           issues.push(
-            `Enrollment number ${enrollmentNo} on line ${enrollmentLine.lineNumber} is already in this class form.`
+            `Identifier ${enrollmentNo} on line ${enrollmentLine.lineNumber} is already in this form.`
           );
           return;
         }
-        if (existingEnrollments.has(enrollmentNo)) {
+        if (kind === 'CLASS' && existingEnrollments.has(enrollmentNo.toUpperCase())) {
           issues.push(
             `Enrollment number ${enrollmentNo} on line ${enrollmentLine.lineNumber} already exists in the database.`
           );
@@ -956,7 +1022,7 @@ function CreateClassModal({
         }
 
         validStudents.push({ name: name.toUpperCase(), enrollmentNo });
-        currentEnrollments.add(enrollmentNo);
+        currentEnrollments.add(key);
       });
 
       const availableSlots = Math.max(0, 1000 - students.length);
@@ -977,7 +1043,7 @@ function CreateClassModal({
       }
     } catch (requestError) {
       setBulkError(
-        `Unable to check enrollment numbers against the database. No students were generated. ${getErrorMessage(requestError, 'Try again.')}`
+        `Unable to validate identifiers. No participants were generated. ${getErrorMessage(requestError, 'Try again.')}`
       );
     } finally {
       setGeneratingStudents(false);
@@ -993,29 +1059,40 @@ function CreateClassModal({
       geofencingEnabled &&
       (geofenceLocation.latitude === null || geofenceLocation.longitude === null)
     ) {
-      setSubmitError('Select a geofence location before saving the class.');
+      setSubmitError(`Select a geofence location before saving the ${kind === 'EVENT' ? 'event' : 'class'}.`);
+      return;
+    }
+    if (kind === 'EVENT' && eventName.trim().length < 2) {
+      setSubmitError('Enter an event name with at least 2 characters.');
       return;
     }
 
     const validationErrors: string[] = [];
     const enrollmentPositions = new Map<string, number[]>();
     students.forEach((student, index) => {
-      const enrollmentNo = student.enrollmentNo.trim().toUpperCase();
+      const enrollmentNo = kind === 'CLASS'
+        ? student.enrollmentNo.trim().toUpperCase()
+        : student.enrollmentNo.trim();
+      const identifierKey = kind === 'CLASS' ? enrollmentNo : enrollmentNo.toLowerCase();
       const name = student.name.trim();
-      if (!enrollmentNo) validationErrors.push(`Student row ${index + 1} needs an enrollment number.`);
-      if (enrollmentNo.length > 120) validationErrors.push(`Enrollment number in row ${index + 1} exceeds 120 characters.`);
+      if (!enrollmentNo) validationErrors.push(
+        kind === 'CLASS'
+          ? `Student row ${index + 1} needs an enrollment number.`
+          : `Participant row ${index + 1} needs an identifier.`
+      );
+      if (enrollmentNo.length > 120) validationErrors.push(`Identifier in row ${index + 1} exceeds 120 characters.`);
       if (name.length < 2 || name.length > 120) {
         validationErrors.push(`Student name in row ${index + 1} must contain 2–120 characters.`);
       }
       if (enrollmentNo) {
-        const positions = enrollmentPositions.get(enrollmentNo) || [];
+        const positions = enrollmentPositions.get(identifierKey) || [];
         positions.push(index + 1);
-        enrollmentPositions.set(enrollmentNo, positions);
+        enrollmentPositions.set(identifierKey, positions);
       }
     });
     enrollmentPositions.forEach((positions, enrollmentNo) => {
       if (positions.length > 1) {
-        validationErrors.push(`Enrollment number ${enrollmentNo} is duplicated in student rows ${positions.join(', ')}.`);
+        validationErrors.push(`Identifier ${enrollmentNo} is duplicated in rows ${positions.join(', ')}.`);
       }
     });
     if (validationErrors.length > 0) {
@@ -1023,7 +1100,7 @@ function CreateClassModal({
       return;
     }
 
-    if (students.length > 0) {
+    if (kind === 'CLASS' && students.length > 0) {
       setCheckingEnrollments(true);
       try {
         const response = await api.post<{ enrollmentNumbers: string[] }>(
@@ -1056,6 +1133,7 @@ function CreateClassModal({
     const currentYear = new Date().getFullYear();
     try {
       await onSave({
+        kind,
         collegeName: import.meta.env.VITE_COLLEGE_NAME?.trim() || 'College',
         branch: branch.trim().toUpperCase(),
         semester: semester.trim().toUpperCase(),
@@ -1063,8 +1141,22 @@ function CreateClassModal({
         academicYear: `${currentYear}-${currentYear + 1}`,
         students: students.map(({ name, enrollmentNo }) => ({
           name: name.trim().toUpperCase(),
-          enrollmentNo: enrollmentNo.trim().toUpperCase(),
+          enrollmentNo: kind === 'CLASS'
+            ? enrollmentNo.trim().toUpperCase()
+            : enrollmentNo.trim(),
         })),
+        ...(kind === 'EVENT'
+          ? {
+              eventName: eventName.trim(),
+              eventDescription: eventDescription.trim(),
+              eventDate,
+              venue: venue.trim(),
+              identifierType,
+              ...(identifierType === 'Custom Identifier'
+                ? { customIdentifierLabel: customIdentifierLabel.trim() }
+                : {}),
+            }
+          : {}),
         geofencing: {
           enabled: geofencingEnabled,
           ...(geofencingEnabled
@@ -1091,14 +1183,38 @@ function CreateClassModal({
       >
         <header className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-background p-5">
           <div>
-            <h2 id="create-db-class-title" className="text-xl font-semibold">Create class</h2>
+            <h2 id="create-db-class-title" className="text-xl font-semibold">Create {kind === 'EVENT' ? 'event' : 'class'}</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Classes are available to all teachers.
+              Classes and events are available to all teachers.
             </p>
           </div>
           <Button variant="outline" size="sm" onClick={onClose} disabled={isBusy}>Close</Button>
         </header>
         <form onSubmit={submit} className="space-y-5 p-5">
+          <div className="inline-flex rounded-lg border border-border bg-muted/40 p-1" role="group" aria-label="Create class or event">
+            {(['CLASS', 'EVENT'] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={kind === option}
+                onClick={() => {
+                  setKind(option);
+                  setSubmitError('');
+                  setStudentValidationErrors([]);
+                  setBulkError('');
+                  setBulkIssues([]);
+                }}
+                disabled={isBusy}
+                className={`rounded-md px-4 py-2 text-sm font-medium transition-colors ${
+                  kind === option ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {option === 'CLASS' ? 'Class' : 'Event'}
+              </button>
+            ))}
+          </div>
+
+          {kind === 'CLASS' ? (
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="space-y-1.5 text-sm font-medium">
               Branch
@@ -1113,13 +1229,73 @@ function CreateClassModal({
               <Input value={section} onChange={(event) => setSection(event.target.value.toUpperCase())} placeholder="e.g. A" required maxLength={40} disabled={isBusy} />
             </label>
           </div>
+          ) : (
+            <section className="grid gap-3 border-t border-border pt-4 sm:grid-cols-2">
+              <label className="space-y-1.5 text-sm font-medium sm:col-span-2">
+                Event Name
+                <Input
+                  value={eventName}
+                  onChange={(event) => setEventName(event.target.value)}
+                  placeholder="e.g. Annual Tech Fest"
+                  required
+                  minLength={2}
+                  maxLength={160}
+                  disabled={isBusy}
+                />
+              </label>
+              <label className="space-y-1.5 text-sm font-medium sm:col-span-2">
+                Event Description <span className="font-normal text-muted-foreground">(optional)</span>
+                <textarea
+                  className="min-h-20 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  value={eventDescription}
+                  onChange={(event) => setEventDescription(event.target.value)}
+                  maxLength={1000}
+                  disabled={isBusy}
+                />
+              </label>
+              <label className="space-y-1.5 text-sm font-medium">
+                Event Date <span className="font-normal text-muted-foreground">(optional)</span>
+                <Input type="date" value={eventDate} onChange={(event) => setEventDate(event.target.value)} disabled={isBusy} />
+              </label>
+              <label className="space-y-1.5 text-sm font-medium">
+                Venue <span className="font-normal text-muted-foreground">(optional)</span>
+                <Input value={venue} onChange={(event) => setVenue(event.target.value)} maxLength={160} disabled={isBusy} />
+              </label>
+              <label className="space-y-1.5 text-sm font-medium">
+                Participant Identifier
+                <select
+                  className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
+                  value={identifierType}
+                  onChange={(event) => setIdentifierType(event.target.value)}
+                  disabled={isBusy}
+                >
+                  {['Email Address', 'Mobile Number', 'Registration ID', 'Employee ID', 'Roll Number', 'Custom Identifier'].map((option) => (
+                    <option key={option} value={option}>{option}</option>
+                  ))}
+                </select>
+              </label>
+              {identifierType === 'Custom Identifier' && (
+                <label className="space-y-1.5 text-sm font-medium">
+                  Custom Identifier Label
+                  <Input
+                    value={customIdentifierLabel}
+                    onChange={(event) => setCustomIdentifierLabel(event.target.value)}
+                    placeholder="e.g. Visitor ID"
+                    required
+                    maxLength={80}
+                    disabled={isBusy}
+                  />
+                </label>
+              )}
+            </section>
+          )}
 
           <section className="space-y-3 border-t border-border pt-4">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h3 className="text-sm font-semibold">Location & GPS Geofencing</h3>
                 <p className="text-xs text-muted-foreground">
-                  Limit QR attendance to the selected class location. The maximum radius is 50 metres.
+                  Limit QR attendance to the selected {kind === 'EVENT' ? 'event' : 'class'} location. The maximum radius is 50 metres.
                 </p>
               </div>
               <label className="flex shrink-0 items-center gap-2 text-sm font-medium">
@@ -1160,9 +1336,9 @@ function CreateClassModal({
           <section className="space-y-3 border-t border-border pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold">Students</h3>
+                <h3 className="text-sm font-semibold">{kind === 'EVENT' ? 'Participants' : 'Students'}</h3>
                 <p className="text-xs text-muted-foreground">
-                  Add students now, or leave this section empty and add them later.
+                  Add {kind === 'EVENT' ? 'participants' : 'students'} now, or leave this section empty and add them later.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -1182,7 +1358,7 @@ function CreateClassModal({
                   }}
                 >
                   <UserPlus className="h-4 w-4" />
-                  Add student
+                  Add {kind === 'EVENT' ? 'participant' : 'student'}
                 </Button>
                 <Button
                   type="button"
@@ -1204,7 +1380,9 @@ function CreateClassModal({
               <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-3">
                 <div className="grid gap-3 md:grid-cols-2">
                   <label className="space-y-1.5 text-sm font-medium">
-                    Enrollment Numbers
+                    {kind === 'EVENT'
+                      ? (identifierType === 'Custom Identifier' ? customIdentifierLabel || 'Identifier' : identifierType)
+                      : 'Enrollment Numbers'}
                     <textarea
                       className="min-h-48 w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       value={bulkEnrollmentText}
@@ -1214,11 +1392,13 @@ function CreateClassModal({
                         setBulkError('');
                         setBulkIssues([]);
                       }}
-                      placeholder={'0133CS241001\n0133CS241002\n0133CS241003'}
+                      placeholder={kind === 'EVENT'
+                        ? 'VISITOR-101\nparticipant@example.com\nREG/2026/001'
+                        : '0133CS241001\n0133CS241002\n0133CS241003'}
                     />
                   </label>
                   <label className="space-y-1.5 text-sm font-medium">
-                    Student Names
+                    {kind === 'EVENT' ? 'Participant Names' : 'Student Names'}
                     <textarea
                       className="min-h-48 w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       value={bulkNameText}
@@ -1233,7 +1413,7 @@ function CreateClassModal({
                   </label>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Paste one value per line. Blank lines are ignored; each enrollment number is paired with the name on the same line.
+                  Paste one value per line. Blank lines are ignored; each identifier is paired with the {kind === 'EVENT' ? 'participant' : 'student'} name on the same line.
                 </p>
                 {bulkError && <p role="alert" className="text-sm text-destructive">{bulkError}</p>}
                 {bulkIssues.length > 0 && (
@@ -1252,7 +1432,7 @@ function CreateClassModal({
                     Done
                   </Button>
                   <Button type="button" size="sm" onClick={() => void generateStudents()} disabled={isBusy}>
-                    {generatingStudents ? 'Checking and generating…' : 'Generate Students'}
+                    {generatingStudents ? 'Checking and generating…' : `Generate ${kind === 'EVENT' ? 'Participants' : 'Students'}`}
                   </Button>
                 </div>
               </div>
@@ -1266,14 +1446,16 @@ function CreateClassModal({
             {students.map((student, index) => (
               <div key={student.id} className="grid gap-2 rounded-lg border border-border p-3 sm:grid-cols-[1fr_1fr_auto]">
                 <label className="space-y-1 text-xs font-medium">
-                  Student name
+                  {kind === 'EVENT' ? 'Participant name' : 'Student name'}
                   <Input
                     value={student.name}
                     disabled={isBusy}
                     onChange={(event) =>
                       setStudents((current) =>
                         current.map((item) =>
-                          item.id === student.id ? { ...item, name: event.target.value.toUpperCase() } : item
+                          item.id === student.id
+                            ? { ...item, name: event.target.value.toUpperCase() }
+                            : item
                         )
                       )
                     }
@@ -1283,14 +1465,19 @@ function CreateClassModal({
                   />
                 </label>
                 <label className="space-y-1 text-xs font-medium">
-                  Enrollment number
+                  {kind === 'EVENT'
+                    ? (identifierType === 'Custom Identifier' ? customIdentifierLabel || 'Identifier' : identifierType)
+                    : 'Enrollment number'}
                   <Input
+                    type={kind === 'EVENT' && identifierType === 'Email Address' ? 'email' : 'text'}
                     value={student.enrollmentNo}
                     disabled={isBusy}
                     onChange={(event) =>
                       setStudents((current) =>
                         current.map((item) =>
-                          item.id === student.id ? { ...item, enrollmentNo: event.target.value.toUpperCase() } : item
+                          item.id === student.id
+                            ? { ...item, enrollmentNo: kind === 'CLASS' ? event.target.value.toUpperCase() : event.target.value }
+                            : item
                         )
                       )
                     }
@@ -1322,7 +1509,7 @@ function CreateClassModal({
           <footer className="flex justify-end gap-2 border-t border-border pt-4">
             <Button type="button" variant="outline" onClick={onClose} disabled={isBusy}>Cancel</Button>
             <Button type="submit" disabled={isBusy}>
-              {saving ? 'Saving…' : checkingEnrollments ? 'Checking enrollment numbers…' : 'Save class'}
+              {saving ? 'Saving…' : checkingEnrollments ? 'Checking enrollment numbers…' : `Save ${kind === 'EVENT' ? 'Event' : 'Class'}`}
             </Button>
           </footer>
         </form>

@@ -20,6 +20,12 @@ import { getSocketUrl } from '@/lib/socket';
 
 interface PublicSession {
   sessionId: string;
+  kind?: 'CLASS' | 'EVENT';
+  eventName?: string;
+  eventDescription?: string;
+  eventDate?: string;
+  venue?: string;
+  participantIdentifierLabel?: string;
   collegeName: string;
   branch: string;
   semester: string;
@@ -160,6 +166,9 @@ export function StudentAttendancePage() {
   const [backendDistance, setBackendDistance] = useState<number | null>(null);
   const [backendVerified, setBackendVerified] = useState(false);
   const [verifyingLocation, setVerifyingLocation] = useState(false);
+  const identifierLabel = session?.kind === 'EVENT'
+    ? session.participantIdentifierLabel || 'Participant identifier'
+    : 'Enrollment number';
 
   useEffect(() => {
     let active = true;
@@ -539,7 +548,7 @@ export function StudentAttendancePage() {
         throw new Error('The server did not return a verified student.');
       }
       setStudent(response.data.student);
-      setStatusMessage('Enrollment verified. Continue to mark attendance.');
+      setStatusMessage(`${identifierLabel} verified. Continue to mark attendance.`);
     } catch (verificationError) {
       const { code, already_marked, attendance } = attendanceErrorData(verificationError);
       if (code === 'DEVICE_ALREADY_USED') {
@@ -547,7 +556,7 @@ export function StudentAttendancePage() {
       } else if (code === 'STUDENT_ALREADY_MARKED' || code === 'ALREADY_MARKED' || already_marked) {
         setAlreadyMarked(attendance || { status: 'PRESENT' });
       } else {
-        setError(attendanceErrorMessage(verificationError, 'Unable to verify enrollment number.'));
+        setError(attendanceErrorMessage(verificationError, `Unable to verify ${identifierLabel.toLocaleLowerCase()}.`));
       }
     } finally {
       setVerifyingEnrollment(false);
@@ -563,7 +572,7 @@ export function StudentAttendancePage() {
       return;
     }
     if (!student) {
-      setError('Verify your enrollment number before marking attendance.');
+      setError(`Verify your ${identifierLabel.toLocaleLowerCase()} before marking attendance.`);
       return;
     }
     const persistentDeviceId = getPersistentDeviceId();
@@ -664,11 +673,15 @@ export function StudentAttendancePage() {
             <CardDescription>{session.collegeName}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-2 text-sm">
-            <p><strong>Student:</strong> {markedStudent.name}</p>
-            <p><strong>Enrollment:</strong> {markedStudent.enrollmentNo}</p>
-            <p><strong>Class:</strong> {session.branch} · Semester {session.semester} · Section {session.section}</p>
+            <p><strong>{session.kind === 'EVENT' ? 'Participant' : 'Student'}:</strong> {markedStudent.name}</p>
+            <p><strong>{identifierLabel}:</strong> {markedStudent.enrollmentNo}</p>
+            <p><strong>{session.kind === 'EVENT' ? 'Event' : 'Class'}:</strong> {session.kind === 'EVENT'
+              ? session.eventName
+              : `${session.branch} · Semester ${session.semester} · Section ${session.section}`}</p>
+            {session.kind === 'EVENT' && session.eventDate && <p><strong>Event date:</strong> {session.eventDate}</p>}
+            {session.kind === 'EVENT' && session.venue && <p><strong>Venue:</strong> {session.venue}</p>}
             <p><strong>Subject:</strong> {session.subjectName}</p>
-            <p><strong>Verification:</strong> Current QR code and enrollment number.</p>
+            <p><strong>Verification:</strong> Current QR code and {identifierLabel.toLocaleLowerCase()}.</p>
             <p><strong>Date and time:</strong> {new Date().toLocaleString()}</p>
             <Badge variant="success">PRESENT</Badge>
           </CardContent>
@@ -771,7 +784,14 @@ export function StudentAttendancePage() {
           {session ? (
             <>
               <div className="rounded-xl border border-border bg-muted/30 p-4 text-sm">
-                <p className="font-semibold">{session.branch} · Semester {session.semester} · Section {session.section}</p>
+                <p className="font-semibold">{session.kind === 'EVENT'
+                  ? session.eventName
+                  : `${session.branch} · Semester ${session.semester} · Section ${session.section}`}</p>
+                {session.kind === 'EVENT' && session.eventDescription && (
+                  <p className="mt-1 text-muted-foreground">{session.eventDescription}</p>
+                )}
+                {session.kind === 'EVENT' && session.eventDate && <p className="mt-1 text-muted-foreground">{session.eventDate}</p>}
+                {session.kind === 'EVENT' && session.venue && <p className="mt-1 text-muted-foreground">{session.venue}</p>}
                 <p className="mt-1 text-muted-foreground">{session.subjectName} · {session.teacherName}</p>
                 <p className="mt-2 inline-flex items-center gap-2 text-muted-foreground">
                   <Clock3 className="h-4 w-4" />
@@ -783,17 +803,17 @@ export function StudentAttendancePage() {
                 <form onSubmit={verifyEnrollment} className="space-y-3">
                   {deviceHasAttendanceRecord && (
                     <p className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm text-amber-800 dark:text-amber-200">
-                      Attendance is already recorded for this browser identity. Verify your enrollment number to see whether it is yours.
+                      Attendance is already recorded for this browser identity. Verify your {identifierLabel.toLocaleLowerCase()} to see whether it is yours.
                     </p>
                   )}
                   <label className="block space-y-1.5 text-sm font-medium">
-                    Enter your enrollment number
+                    Enter your {identifierLabel.toLocaleLowerCase()}
                     <Input
                       autoComplete="off"
                       autoFocus
                       value={enrollmentNo}
                       onChange={(event) => setEnrollmentNo(event.target.value)}
-                      placeholder="e.g. 0133CS241051"
+                      placeholder={session.kind === 'EVENT' ? `Enter ${identifierLabel.toLocaleLowerCase()}` : 'e.g. 0133CS241051'}
                       maxLength={120}
                       required
                     />
@@ -806,10 +826,10 @@ export function StudentAttendancePage() {
                 <div className="space-y-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4">
                   <div className="flex items-center gap-2 text-sm font-medium text-emerald-700 dark:text-emerald-300">
                     <CheckCircle2 className="h-4 w-4" />
-                    Enrollment verified · {student.name}
+                    {session.kind === 'EVENT' ? 'Identifier verified' : 'Enrollment verified'} · {student.name}
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    This check-in validates the current QR scan and enrollment. When geofencing is enabled, it also verifies your browser-reported GPS location; GPS cannot prove physical presence perfectly.
+                    This check-in validates the current QR scan and {identifierLabel.toLocaleLowerCase()}. When geofencing is enabled, it also verifies your browser-reported GPS location; GPS cannot prove physical presence perfectly.
                   </p>
                   {session?.geofencing?.enabled && (
                     <div className="space-y-2 rounded-lg border border-border bg-background p-3 text-xs">

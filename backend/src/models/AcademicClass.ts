@@ -10,6 +10,7 @@ export interface ClassGeofencing {
 }
 
 export interface AcademicClassFields {
+  kind: 'CLASS' | 'EVENT';
   collegeName: string;
   branch: string;
   semester: string;
@@ -20,12 +21,18 @@ export interface AcademicClassFields {
   createdBy: Types.ObjectId;
   isActive: boolean;
   geofencing: ClassGeofencing;
+  eventName?: string;
+  eventDescription?: string;
+  eventDate?: string;
+  venue?: string;
+  participantIdentifierLabel?: string;
   createdAt?: Date;
   updatedAt?: Date;
 }
 
 const academicClassSchema = new Schema<AcademicClassFields>(
   {
+    kind: { type: String, enum: ['CLASS', 'EVENT'], default: 'CLASS', required: true },
     collegeName: { type: String, required: true, trim: true, maxlength: 160 },
     branch: { type: String, required: true, trim: true, maxlength: 120 },
     semester: { type: String, required: true, trim: true, maxlength: 40 },
@@ -43,6 +50,11 @@ const academicClassSchema = new Schema<AcademicClassFields>(
       createdAt: { type: Date },
       updatedAt: { type: Date },
     },
+    eventName: { type: String, trim: true, maxlength: 160 },
+    eventDescription: { type: String, trim: true, maxlength: 1000 },
+    eventDate: { type: String, trim: true, maxlength: 40 },
+    venue: { type: String, trim: true, maxlength: 160 },
+    participantIdentifierLabel: { type: String, trim: true, maxlength: 80 },
   },
   { timestamps: true }
 );

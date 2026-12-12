@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { Types } from 'mongoose';
 import { z } from 'zod';
 import { AuthenticatedRequest } from '../middleware/auth';
+import { AcademicClass } from '../models/AcademicClass';
 import { objectIdParamSchema, parseRouteParam } from '../middleware/routeParams';
 import {
   addStudentToClass,
@@ -53,6 +54,58 @@ const createClassSchema = z.object({
       code: z.ZodIssueCode.custom,
       path: ['students'],
       message: 'Enrollment numbers must be unique.',
+    });
+  }
+});
+
+const eventParticipantSchema = z.object({
+  identifier: z.string().trim().min(1).max(120),
+  name: z.string().trim().toUpperCase().min(2).max(120),
+});
+
+const createEventSchema = z.object({
+  kind: z.literal('EVENT'),
+  collegeName: z.string().trim().min(2).max(160),
+  eventName: z.string().trim().min(2).max(160),
+  eventDescription: z.string().trim().max(1000).optional(),
+  eventDate: z.string().trim().max(40).optional(),
+  venue: z.string().trim().max(160).optional(),
+  identifierType: z.enum([
+    'Email Address',
+    'Mobile Number',
+    'Registration ID',
+    'Employee ID',
+    'Roll Number',
+    'Custom Identifier',
+  ]),
+  customIdentifierLabel: z.string().trim().min(1).max(80).optional(),
+  participants: z.array(eventParticipantSchema).max(1000).default([]),
+  geofencing: geofencingSchema.optional(),
+}).superRefine((input, context) => {
+  if (input.identifierType === 'Custom Identifier' && !input.customIdentifierLabel?.trim()) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['customIdentifierLabel'],
+      message: 'Enter a label for the custom identifier.',
+    });
+  }
+  const keys = input.participants.map(({ identifier }) => identifier.toLowerCase());
+  if (new Set(keys).size !== keys.length) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['participants'],
+      message: 'Participant identifiers must be unique within the event.',
+    });
+  }
+  if (input.identifierType === 'Email Address') {
+    input.participants.forEach(({ identifier }, index) => {
+      if (!z.string().email().safeParse(identifier).success) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['participants', index, 'identifier'],
+          message: 'Enter a valid email address for this identifier.',
+        });
+      }
     });
   }
 });
@@ -125,6 +178,68 @@ export async function checkEnrollmentNumbersHandler(req: Request, res: Response)
 }
 
 export async function createClassHandler(req: AuthenticatedRequest, res: Response) {
+  if (typeof req.body === 'object' && req.body !== null && req.body.kind === 'EVENT') {
+    const eventInput = createEventSchema.safeParse(req.body);
+    if (!eventInput.success) {
+      res.status(400).json({
+        success: false,
+        message: 'Provide valid event details and unique participant identifiers.',
+        errors: eventInput.error.flatten().fieldErrors,
+      });
+      return;
+    }
+    if (!req.auth || !Types.ObjectId.isValid(req.auth.userId)) {
+      res.status(401).json({ success: false, message: 'A database-backed administrator session is required.' });
+      return;
+    }
+    const currentYear = new Date().getFullYear();
+    const identifierLabel = eventInput.data.identifierType === 'Custom Identifier'
+      ? eventInput.data.customIdentifierLabel!.trim()
+      : eventInput.data.identifierType;
+    try {
+      const classId = await createClass(
+        {
+          kind: 'EVENT',
+          collegeName: eventInput.data.collegeName,
+          branch: 'EVENT',
+          semester: 'EVENT',
+          section: 'EVENT',
+          academicYear: `${currentYear}-${currentYear + 1}`,
+          teacherIds: [],
+          subjectIds: [],
+          eventName: eventInput.data.eventName,
+          eventDescription: eventInput.data.eventDescription,
+          eventDate: eventInput.data.eventDate,
+          venue: eventInput.data.venue,
+          participantIdentifierLabel: identifierLabel,
+          students: eventInput.data.participants.map(({ identifier, name }) => ({
+            rollNumber: identifier,
+            enrollmentNo: identifier,
+            participantIdentifier: identifier,
+            name,
+          })),
+          geofencing: eventInput.data.geofencing,
+        },
+        req.auth.userId
+      );
+      res.status(201).json({ success: true, classId });
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) {
+        res.status(409).json({
+          success: false,
+          message: 'A participant identifier is already registered for this event.',
+        });
+        return;
+      }
+      if (error instanceof Error && error.message.includes('selected')) {
+        res.status(400).json({ success: false, message: error.message });
+        return;
+      }
+      throw error;
+    }
+    return;
+  }
+
   const input = createClassSchema.safeParse(req.body);
   if (!input.success) {
     res.status(400).json({
@@ -176,15 +291,36 @@ export async function addStudentHandler(req: Request, res: Response) {
     'Invalid class ID.'
   );
   if (!classId) return;
-  const input = studentSchema.safeParse(req.body);
+  const input = z.object({
+    enrollmentNo: z.string().trim().toUpperCase().min(1).max(120).optional(),
+    participantIdentifier: z.string().trim().min(1).max(120).optional(),
+    name: z.string().trim().toUpperCase().min(2).max(120),
+    email: z.string().trim().email().max(254).optional(),
+    mobileNumber: z.string().trim().max(30).optional(),
+  }).refine((value) => Boolean(value.enrollmentNo || value.participantIdentifier), {
+    message: 'Provide an enrollment number or participant identifier.',
+  }).safeParse(req.body);
   if (!input.success) {
     res.status(400).json({ success: false, message: 'Provide valid student details.' });
     return;
   }
+  if (input.data.participantIdentifier) {
+    const classRecord = await AcademicClass.findById(classId)
+      .select('kind participantIdentifierLabel')
+      .lean();
+    if (
+      classRecord?.kind === 'EVENT' &&
+      classRecord.participantIdentifierLabel === 'Email Address' &&
+      !z.string().email().safeParse(input.data.participantIdentifier).success
+    ) {
+      res.status(400).json({ success: false, message: 'Enter a valid email address for this participant.' });
+      return;
+    }
+  }
   try {
     const studentId = await addStudentToClass(classId, {
       ...input.data,
-      rollNumber: input.data.enrollmentNo,
+      rollNumber: input.data.enrollmentNo || input.data.participantIdentifier || '',
     });
     if (!studentId) {
       res.status(404).json({ success: false, message: 'Class not found.' });
@@ -195,8 +331,14 @@ export async function addStudentHandler(req: Request, res: Response) {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) {
       res.status(409).json({
         success: false,
-        message: 'This enrollment number is already registered.',
+        message: input.data.participantIdentifier
+          ? 'This participant identifier is already registered for the event.'
+          : 'This enrollment number is already registered.',
       });
+      return;
+    }
+    if (error instanceof Error && error.message.includes('required')) {
+      res.status(400).json({ success: false, message: error.message });
       return;
     }
     throw error;
