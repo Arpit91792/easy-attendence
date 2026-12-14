@@ -6,6 +6,8 @@ export interface StudentDeviceFields {
   publicKey: string;
   isActive: boolean;
   registeredBy: Types.ObjectId;
+  createdAt?: Date;
+  updatedAt?: Date;
   replacedAt?: Date;
 }
 

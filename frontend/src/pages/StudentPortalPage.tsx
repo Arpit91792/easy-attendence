@@ -173,10 +173,6 @@ export function StudentPortalPage() {
     page,
     limit: pagination.limit,
   }), [filters, page, pagination.limit]);
-  const loadDashboardRef = useRef(loadDashboard);
-  useEffect(() => {
-    loadDashboardRef.current = loadDashboard;
-  }, [loadDashboard]);
 
   const loadDashboard = useCallback(async (showSpinner = true) => {
     if (showSpinner) setRefreshing(true);
@@ -213,6 +209,11 @@ export function StudentPortalPage() {
       setLoading(false);
     }
   }, [queryFilters]);
+
+  const loadDashboardRef = useRef(loadDashboard);
+  useEffect(() => {
+    loadDashboardRef.current = loadDashboard;
+  }, [loadDashboard]);
 
   useEffect(() => {
     let active = true;
@@ -253,7 +254,7 @@ export function StudentPortalPage() {
 
   useEffect(() => {
     if (authenticated && isChrome) void loadDashboard(false);
-  }, [authenticated, filters, isChrome, loadDashboard, page]);
+  }, [authenticated, isChrome, loadDashboard]);
 
   const handleLogin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
