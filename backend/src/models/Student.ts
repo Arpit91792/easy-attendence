@@ -1,4 +1,4 @@
-import { Model, model, models, Schema } from 'mongoose';
+import { HydratedDocument, Model, model, models, Schema } from 'mongoose';
 
 export interface StudentFields {
   rollNumber: string;
@@ -12,6 +12,8 @@ export interface StudentFields {
   academicYear: string;
   isActive: boolean;
 }
+
+export type StudentDocument = HydratedDocument<StudentFields>;
 
 const studentSchema = new Schema<StudentFields>(
   {

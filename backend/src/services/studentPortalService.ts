@@ -7,6 +7,7 @@ import { AttendanceRecord } from '../models/AttendanceRecord';
 import { AttendanceSession } from '../models/AttendanceSession';
 import { Enrollment } from '../models/Enrollment';
 import { Student } from '../models/Student';
+import type { StudentDocument } from '../models/Student';
 import { StudentDevice } from '../models/StudentDevice';
 import { StudentPortalLoginChallenge } from '../models/StudentPortalLoginChallenge';
 
@@ -120,7 +121,7 @@ export function validateStudentDevicePublicKey(publicKey: string) {
   }
 }
 
-async function findStudentWithEligibleEnrollment(student: Awaited<ReturnType<typeof Student.findOne>>) {
+async function findStudentWithEligibleEnrollment(student: StudentDocument | null) {
   if (!student) {
     throw new StudentPortalError(ENROLLMENT_NOT_FOUND_MESSAGE, 404, 'ENROLLMENT_NOT_FOUND');
   }
