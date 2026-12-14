@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
+import { InstitutionLogo } from '@/components/InstitutionLogo';
 import {
   createAttendanceDeviceId,
   getAttendanceDeviceStorageState,
@@ -772,9 +773,7 @@ export function StudentAttendancePage() {
     <main className="flex min-h-screen items-center justify-center bg-background p-4">
       <Card className="w-full max-w-lg shadow-soft">
         <CardHeader className="space-y-3 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-            <ShieldCheck className="h-6 w-6" />
-          </div>
+          <InstitutionLogo className="mx-auto h-16 w-16 rounded-xl bg-white p-1 shadow-soft" />
           <div>
             <CardTitle>SmartAttend</CardTitle>
             <CardDescription className="mt-1">{session?.collegeName || 'Attendance check-in'}</CardDescription>

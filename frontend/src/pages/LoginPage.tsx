@@ -4,11 +4,12 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import axios from 'axios';
 import { motion } from 'framer-motion';
-import { ShieldCheck, Lock, Mail, GraduationCap } from 'lucide-react';
+import { Lock, Mail, GraduationCap } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
+import { InstitutionLogo } from '@/components/InstitutionLogo';
 import { useAuth } from '@/context/AuthContext';
 
 const loginSchema = z.object({
@@ -54,9 +55,7 @@ export function LoginPage() {
       >
         <Card className="shadow-soft">
           <CardHeader className="space-y-3 text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 to-blue-600 text-white shadow-glow">
-              <ShieldCheck className="h-6 w-6" />
-            </div>
+            <InstitutionLogo className="mx-auto h-16 w-16 rounded-xl bg-white p-1 shadow-soft" />
             <div>
               <CardTitle className="text-xl">Sign in to SmartAttend</CardTitle>
               <CardDescription className="mt-1">

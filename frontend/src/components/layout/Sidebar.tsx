@@ -10,10 +10,10 @@ import {
   ClipboardCheck,
   LogOut,
   X,
-  ShieldCheck,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
+import { InstitutionLogo } from '@/components/InstitutionLogo';
 
 export const navItems = [
   { label: 'Dashboard', to: '/', icon: LayoutDashboard },
@@ -55,9 +55,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div className="flex h-full flex-col bg-slate-950 text-slate-100">
       <div className="flex h-16 items-center gap-3 border-b border-slate-800/80 px-5">
-        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-blue-600 shadow-glow">
-          <ShieldCheck className="h-5 w-5 text-white" />
-        </div>
+        <InstitutionLogo className="h-10 w-10 rounded-lg bg-white p-0.5" />
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold tracking-tight text-white">
             SmartAttend

@@ -7,7 +7,6 @@ import {
   BookOpen,
   CalendarDays,
   CheckCircle2,
-  GraduationCap,
   KeyRound,
   LogOut,
   RefreshCw,
@@ -19,6 +18,7 @@ import {
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
+import { InstitutionLogo } from '@/components/InstitutionLogo';
 import { api } from '@/lib/api';
 import { getSocketUrl } from '@/lib/socket';
 import {
@@ -376,9 +376,7 @@ export function StudentPortalPage() {
       <main className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-50 via-indigo-50/40 to-slate-100 p-4 dark:from-slate-950 dark:via-indigo-950/20 dark:to-slate-900">
         <Card className="w-full max-w-lg shadow-soft">
           <CardHeader className="text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 to-blue-600 text-white">
-              <GraduationCap className="h-6 w-6" />
-            </div>
+            <InstitutionLogo className="mx-auto h-16 w-16 rounded-xl bg-white p-1 shadow-soft" />
             <CardTitle className="mt-3 text-xl">SmartAttend Student Portal</CardTitle>
             <CardDescription>
               Enter your enrollment number to continue on your registered device.
@@ -420,9 +418,7 @@ export function StudentPortalPage() {
       <header className="border-b border-border bg-card">
         <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-blue-600 text-white">
-              <GraduationCap className="h-5 w-5" />
-            </div>
+            <InstitutionLogo className="h-10 w-10 rounded-lg bg-white p-0.5" />
             <div>
               <p className="font-semibold">SmartAttend</p>
               <p className="text-xs text-muted-foreground">Student Attendance Portal</p>
