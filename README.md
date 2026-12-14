@@ -106,8 +106,9 @@ npm run build
   enrollment-number validation, QR/link sharing, and PDF/Excel report downloads.
   Teachers can type a subject label for each session, with assigned subjects
   offered as suggestions; custom labels do not modify class subject assignments.
-  The duration selector includes a 10-second option. Older clients that omit a
-  subject continue to use the General Attendance fallback.
+  The duration selector includes 10-second, 30-second, and 1-minute options.
+  Older clients that omit a subject continue to use the General Attendance
+  fallback.
 - Student check-in requires scanning a teacher-displayed QR code that changes
   every second, using Google Chrome on desktop, Android, or identifiable Chrome
   on iOS. Browser-brand detection is a fail-closed convenience check, not a
