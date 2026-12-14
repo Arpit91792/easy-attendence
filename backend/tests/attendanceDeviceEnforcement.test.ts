@@ -3,6 +3,7 @@ import { generateKeyPairSync, sign } from 'crypto';
 import { test } from 'node:test';
 import { AttendanceRecord } from '../src/models/AttendanceRecord';
 import { Enrollment } from '../src/models/Enrollment';
+import { StudentDevice } from '../src/models/StudentDevice';
 import {
   calculateDistanceMeters,
   isLocationWithinGeofence,
@@ -228,6 +229,15 @@ test('the attendance schema declares both required compound unique indexes', () 
     keys.studentId === 1 &&
     options.unique === true
   ));
+});
+
+test('revoked device registrations release their device ID for re-registration', () => {
+  const deviceIdIndex = StudentDevice.schema.indexes().find(([keys, options]) =>
+    keys.deviceId === 1 &&
+    options.unique === true &&
+    options.partialFilterExpression?.isActive === true
+  );
+  assert.ok(deviceIdIndex);
 });
 
 test('event participant identifiers are unique within each active event', () => {

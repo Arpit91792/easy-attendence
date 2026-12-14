@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { AcademicClass, AcademicClassFields } from '../models/AcademicClass';
 import { Enrollment } from '../models/Enrollment';
 import { Student, StudentFields } from '../models/Student';
+import { StudentDevice } from '../models/StudentDevice';
 import { Subject, SubjectFields } from '../models/Subject';
 import { User, UserFields } from '../models/User';
 import { AttendanceSession } from '../models/AttendanceSession';
@@ -497,20 +498,39 @@ export async function updateClassGeofencing(
 
 export async function removeStudentFromClass(classId: string, studentId: string) {
   if (!Types.ObjectId.isValid(classId) || !Types.ObjectId.isValid(studentId)) return false;
-  const enrollment = await Enrollment.findOneAndUpdate(
-    { classId, studentId, isActive: true },
-    { $set: { isActive: false } },
-    { new: true }
-  );
-  if (!enrollment) return false;
-  const remainingEnrollments = await Enrollment.countDocuments({
-    studentId,
-    isActive: true,
-  });
-  if (remainingEnrollments === 0) {
-    await Student.updateOne({ _id: studentId }, { $set: { isActive: false } });
+  const dbSession = await mongoose.startSession();
+  let removed = false;
+  try {
+    await dbSession.withTransaction(async () => {
+      const enrollment = await Enrollment.findOneAndUpdate(
+        { classId, studentId, isActive: true },
+        { $set: { isActive: false } },
+        { new: true, session: dbSession }
+      );
+      if (!enrollment) return;
+      const remainingEnrollments = await Enrollment.countDocuments({
+        studentId,
+        isActive: true,
+      }).session(dbSession);
+      if (remainingEnrollments === 0) {
+        const revokedAt = new Date();
+        await Student.updateOne(
+          { _id: studentId },
+          { $set: { isActive: false } },
+          { session: dbSession }
+        );
+        await StudentDevice.updateMany(
+          { studentId, isActive: true },
+          { $set: { isActive: false, revokedAt } },
+          { session: dbSession }
+        );
+      }
+      removed = true;
+    });
+  } finally {
+    await dbSession.endSession();
   }
-  return true;
+  return removed;
 }
 
 export async function deactivateClass(classId: string) {
@@ -540,9 +560,15 @@ export async function deactivateClass(classId: string) {
           studentId: { $in: studentIds },
           isActive: true,
         }).session(dbSession);
+        const revokedAt = new Date();
         await Student.updateMany(
           { _id: { $in: studentIds, $nin: stillEnrolledIds } },
           { $set: { isActive: false } },
+          { session: dbSession }
+        );
+        await StudentDevice.updateMany(
+          { studentId: { $in: studentIds, $nin: stillEnrolledIds }, isActive: true },
+          { $set: { isActive: false, revokedAt } },
           { session: dbSession }
         );
       }

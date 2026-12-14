@@ -132,7 +132,10 @@ npm run build
   enrollment number alone and does not prove the claimant's identity, so anyone
   who knows an unclaimed enrollment number could claim it first. An administrator
   can revoke the binding from the Students page; revocation is audited and
-  preserves class enrollments and attendance history.
+  preserves class enrollments and attendance history. Removing a student's last
+  active class enrollment deactivates that device binding while preserving its
+  history, so the same browser can register again if the student is later added
+  back.
 - The student dashboard derives totals from completed `ENDED` and `EXPIRED`
   class sessions, uses each session's enrollment snapshot, and counts missing
   Present records as Absent. Active sessions, non-class events, and sessions

@@ -112,6 +112,11 @@ async function migrateActiveRecordIndexes() {
       activeOnly: true,
     },
     {
+      collectionName: StudentDevice.collection.collectionName,
+      indexName: 'deviceId_1',
+      activeOnly: true,
+    },
+    {
       collectionName: Student.collection.collectionName,
       indexName: 'rollNumber_1_branch_1_semester_1_section_1_academicYear_1',
       activeOnly: false,
@@ -161,10 +166,19 @@ async function migrateActiveRecordIndexes() {
     const removedStudentIds = await Enrollment.distinct('studentId', { isActive: false });
     if (removedStudentIds.length > 0) {
       const activeStudentIds = await Enrollment.distinct('studentId', { isActive: true });
+      const noLongerEnrolledStudentIds = removedStudentIds.filter(
+        (studentId) => !activeStudentIds.some((activeStudentId) => activeStudentId.equals(studentId))
+      );
       await Student.updateMany(
-        { _id: { $in: removedStudentIds, $nin: activeStudentIds }, isActive: true },
+        { _id: { $in: noLongerEnrolledStudentIds }, isActive: true },
         { $set: { isActive: false } }
       );
+      if (noLongerEnrolledStudentIds.length > 0) {
+        await StudentDevice.updateMany(
+          { studentId: { $in: noLongerEnrolledStudentIds }, isActive: true },
+          { $set: { isActive: false, revokedAt: new Date() } }
+        );
+      }
     }
   }
 }

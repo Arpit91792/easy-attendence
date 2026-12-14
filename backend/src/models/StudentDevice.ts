@@ -29,7 +29,10 @@ const studentDeviceSchema = new Schema<StudentDeviceFields>(
   { timestamps: true }
 );
 
-studentDeviceSchema.index({ deviceId: 1 }, { unique: true });
+studentDeviceSchema.index(
+  { deviceId: 1 },
+  { unique: true, partialFilterExpression: { isActive: true } }
+);
 studentDeviceSchema.index(
   { studentId: 1 },
   { unique: true, partialFilterExpression: { isActive: true } }
