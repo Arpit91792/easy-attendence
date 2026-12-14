@@ -133,7 +133,10 @@ export const requireAuth: RequestHandler = asyncHandler(async (req, res, next) =
 });
 
 export const requireStudentAuth: RequestHandler = asyncHandler(async (req, res, next) => {
-  const token = req.cookies?.smartattend_student;
+  const authorization = req.header('authorization');
+  const token =
+    req.cookies?.smartattend_student ||
+    (authorization?.startsWith('Bearer ') ? authorization.slice(7) : undefined);
   if (!token) {
     res.status(401).json({ success: false, message: 'Student authentication required.' });
     return;

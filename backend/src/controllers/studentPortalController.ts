@@ -76,6 +76,24 @@ export async function createStudentLoginChallengeHandler(req: Request, res: Resp
   }
 }
 
+export async function createMobileStudentLoginChallengeHandler(req: Request, res: Response) {
+  const input = z.object({
+    enrollmentNo: z.string().trim().min(1).max(120),
+    deviceId: z.string().uuid(),
+  }).safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({ success: false, message: 'Enter a valid enrollment number and device.' });
+    return;
+  }
+  try {
+    const challenge = await createStudentLoginChallenge(input.data.enrollmentNo, input.data.deviceId);
+    res.json({ success: true, ...challenge });
+  } catch (error) {
+    if (respondWithStudentPortalError(error, res)) return;
+    throw error;
+  }
+}
+
 export async function studentLoginHandler(req: Request, res: Response) {
   const input = z.object({
     challengeId: z.string().uuid(),
@@ -94,6 +112,29 @@ export async function studentLoginHandler(req: Request, res: Response) {
     );
     setStudentCookie(res, result.token);
     res.json({ success: true });
+  } catch (error) {
+    if (respondWithStudentPortalError(error, res)) return;
+    throw error;
+  }
+}
+
+export async function mobileStudentLoginHandler(req: Request, res: Response) {
+  const input = z.object({
+    challengeId: z.string().uuid(),
+    deviceId: z.string().uuid(),
+    signature: z.string().min(80).max(256),
+  }).safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({ success: false, message: 'Invalid device verification request.' });
+    return;
+  }
+  try {
+    const result = await authenticateStudentDevice(
+      input.data.challengeId,
+      input.data.deviceId,
+      input.data.signature
+    );
+    res.json({ success: true, token: result.token });
   } catch (error) {
     if (respondWithStudentPortalError(error, res)) return;
     throw error;
@@ -120,6 +161,31 @@ export async function registerStudentFromDeviceHandler(req: Request, res: Respon
     );
     setStudentCookie(res, result.token);
     res.status(201).json({ success: true });
+  } catch (error) {
+    if (respondWithStudentPortalError(error, res)) return;
+    throw error;
+  }
+}
+
+export async function registerMobileStudentFromDeviceHandler(req: Request, res: Response) {
+  const input = z.object({
+    challengeId: z.string().uuid(),
+    deviceId: z.string().uuid(),
+    publicKey: z.string().min(100).max(1024),
+    signature: z.string().min(80).max(256),
+  }).safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({ success: false, message: 'Invalid device registration request.' });
+    return;
+  }
+  try {
+    const result = await registerStudentFromDevice(
+      input.data.challengeId,
+      input.data.deviceId,
+      input.data.publicKey,
+      input.data.signature
+    );
+    res.status(201).json({ success: true, token: result.token });
   } catch (error) {
     if (respondWithStudentPortalError(error, res)) return;
     throw error;

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import {
   createStudentLoginChallengeHandler,
+  createMobileStudentLoginChallengeHandler,
   getStudentAttendanceHistoryHandler,
   getStudentAttendanceSessionDetailHandler,
   getStudentAttendanceSummaryHandler,
@@ -10,6 +11,8 @@ import {
   listAdminStudentsHandler,
   markStudentAttendanceWithCodeHandler,
   markStudentAttendanceFromGeofenceHandler,
+  mobileStudentLoginHandler,
+  registerMobileStudentFromDeviceHandler,
   registerStudentFromDeviceHandler,
   revokeStudentPortalRegistrationHandler,
   studentLoginHandler,
@@ -71,6 +74,24 @@ router.post(
   loginLimiter,
   asyncHandler(registerStudentFromDeviceHandler)
 );
+router.post(
+  '/mobile/login/challenge',
+  requireDatabase,
+  loginLimiter,
+  asyncHandler(createMobileStudentLoginChallengeHandler)
+);
+router.post(
+  '/mobile/login',
+  requireDatabase,
+  loginLimiter,
+  asyncHandler(mobileStudentLoginHandler)
+);
+router.post(
+  '/mobile/register',
+  requireDatabase,
+  loginLimiter,
+  asyncHandler(registerMobileStudentFromDeviceHandler)
+);
 router.post('/logout', requireChromeStudentBrowser, asyncHandler(studentLogoutHandler));
 
 router.get(
@@ -114,6 +135,13 @@ router.post(
   '/attendance/auto',
   requireDatabase,
   requireChromeStudentBrowser,
+  requireStudentAuth,
+  geofenceAttendanceLimiter,
+  asyncHandler(markStudentAttendanceFromGeofenceHandler)
+);
+router.post(
+  '/mobile/attendance/auto',
+  requireDatabase,
   requireStudentAuth,
   geofenceAttendanceLimiter,
   asyncHandler(markStudentAttendanceFromGeofenceHandler)

@@ -122,6 +122,15 @@ npm run build
   location is inside the allowed radius. Location permission must be allowed and
   the portal must remain open; the code and QR options remain available as
   fallbacks. Browser-reported GPS does not prove physical presence perfectly.
+- Optional native student apps are available in `student-android/` and
+  `student-ios/` for opted-in background geofence checks when the website is
+  closed. Students must explicitly enable tracking and grant the platform's
+  background-location permissions; Android shows a persistent notification.
+  Background delivery is best-effort and is not guaranteed after an OS force-stop.
+  The backend must be deployed with the mobile student challenge, token, and
+  attendance endpoints before these apps can be used. Each student still has one
+  active device registration; students already registered in the browser need an
+  administrator to revoke that binding before registering a native app.
 - Ending a session expires its link, marks remaining enrolled students absent,
   and updates the teacher view in real time.
 - Student Portal is available at
