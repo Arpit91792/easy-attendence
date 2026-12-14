@@ -722,7 +722,7 @@ export function TeacherClassAttendancePage() {
                 <label className="block space-y-1.5 text-sm font-medium">
                   Attendance duration
                   <select value={durationSeconds} onChange={(event) => setDurationSeconds(event.target.value)} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm">
-                    {[10, 30, 60, 300, 600, 900, 1800, 2700, 3600].map((seconds) => (
+                    {[30, 60, 300, 600, 900, 1800, 2700, 3600].map((seconds) => (
                       <option key={seconds} value={seconds}>
                         {seconds < 60 ? `${seconds} seconds` : `${seconds / 60} minutes`}
                       </option>
