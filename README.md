@@ -104,8 +104,10 @@ npm run build
   sessions, session roster snapshots, and unique per-session attendance records.
 - Teacher class attendance page with live Socket.IO updates, session controls,
   enrollment-number validation, QR/link sharing, and PDF/Excel report downloads.
-  Classes without a subject automatically receive a hidden General Attendance
-  subject when their first session starts.
+  Teachers can type a subject label for each session, with assigned subjects
+  offered as suggestions; custom labels do not modify class subject assignments.
+  The duration selector includes a 10-second option. Older clients that omit a
+  subject continue to use the General Attendance fallback.
 - Student check-in requires scanning a teacher-displayed QR code that changes
   every second, using Google Chrome on desktop, Android, or identifiable Chrome
   on iOS. Browser-brand detection is a fail-closed convenience check, not a

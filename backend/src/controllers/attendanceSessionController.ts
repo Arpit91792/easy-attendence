@@ -124,11 +124,21 @@ export async function createAttendanceSessionHandler(
   const input = z.object({
     classId: z.string().regex(/^[a-f\d]{24}$/i),
     subjectId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+    subjectName: z.string().trim().min(1).max(160).optional(),
     lectureNumber: z.number().int().min(1).max(30),
-    durationMinutes: z.number().int().min(1).max(120),
+    durationMinutes: z.number().int().min(1).max(120).optional(),
+    durationSeconds: z.number().int().min(10).max(7200).optional(),
+  }).superRefine((data, context) => {
+    if ((data.durationMinutes === undefined) === (data.durationSeconds === undefined)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Provide exactly one attendance duration.',
+        path: ['durationSeconds'],
+      });
+    }
   }).safeParse(req.body);
   if (!input.success) {
-    res.status(400).json({ success: false, message: 'Provide valid class, lecture, and duration details.' });
+    res.status(400).json({ success: false, message: 'Provide valid class, subject, lecture, and duration details.' });
     return;
   }
   const teacher = authenticatedTeacher(req, res);

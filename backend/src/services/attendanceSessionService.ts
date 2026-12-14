@@ -352,8 +352,10 @@ async function findEnrolledStudent(classId: Types.ObjectId, enrollmentNo: string
 export async function createAttendanceSession(input: {
   classId: string;
   subjectId?: string;
+  subjectName?: string;
   lectureNumber: number;
-  durationMinutes: number;
+  durationMinutes?: number;
+  durationSeconds?: number;
 }, teacherId: string) {
   if (!Types.ObjectId.isValid(input.classId)) {
     throw new AttendanceWorkflowError('Select a valid class.', 400, 'INVALID_INPUT');
@@ -372,54 +374,86 @@ export async function createAttendanceSession(input: {
   }
 
   let subjectId = input.subjectId;
-  if (!subjectId && classRecord.subjectIds.length === 1) {
-    subjectId = String(classRecord.subjectIds[0]);
-  }
-  if (!subjectId && classRecord.subjectIds.length > 1) {
-    throw new AttendanceWorkflowError('Select a subject for this class.', 400, 'SUBJECT_REQUIRED');
-  }
-  if (!subjectId) {
-    const defaultSubject = await Subject.findOneAndUpdate(
-      {
-        code: 'GENERAL',
-        branch: classRecord.branch,
-        semester: classRecord.semester,
-        academicYear: classRecord.academicYear,
-      },
-      {
-        $set: { isActive: true },
-        $setOnInsert: {
-          name: 'General Attendance',
-          type: 'THEORY',
-          weeklyLectures: 1,
-          createdBy: teacherObjectId,
+  let sessionSubjectName = input.subjectName?.trim();
+  let subject: { _id: Types.ObjectId; name: string } | null = null;
+  if (subjectId) {
+    if (!Types.ObjectId.isValid(subjectId)) {
+      throw new AttendanceWorkflowError('Select a valid subject.', 400, 'INVALID_INPUT');
+    }
+    if (!classRecord.subjectIds.some((id) => id.equals(subjectId))) {
+      throw new AttendanceWorkflowError(
+        'This subject is not assigned to the selected class.',
+        403,
+        'SUBJECT_NOT_ASSIGNED'
+      );
+    }
+    subject = await Subject.findOne({
+      _id: subjectId,
+      isActive: true,
+      branch: classRecord.branch,
+      semester: classRecord.semester,
+      academicYear: classRecord.academicYear,
+    }).select('_id name').lean();
+    if (!subject) {
+      throw new AttendanceWorkflowError('Subject is unavailable for this class.', 404, 'SUBJECT_NOT_FOUND');
+    }
+    sessionSubjectName ||= subject.name;
+  } else if (!sessionSubjectName) {
+    if (classRecord.subjectIds.length === 1) {
+      subjectId = String(classRecord.subjectIds[0]);
+    } else if (classRecord.subjectIds.length > 1) {
+      throw new AttendanceWorkflowError('Select a subject for this class.', 400, 'SUBJECT_REQUIRED');
+    } else {
+      const defaultSubject = await Subject.findOneAndUpdate(
+        {
+          code: 'GENERAL',
+          branch: classRecord.branch,
+          semester: classRecord.semester,
+          academicYear: classRecord.academicYear,
         },
-      },
-      { new: true, upsert: true }
-    );
-    classRecord.subjectIds.push(defaultSubject._id);
-    await classRecord.save();
-    subjectId = String(defaultSubject._id);
+        {
+          $set: { isActive: true },
+          $setOnInsert: {
+            name: 'General Attendance',
+            type: 'THEORY',
+            weeklyLectures: 1,
+            createdBy: teacherObjectId,
+          },
+        },
+        { new: true, upsert: true }
+      );
+      classRecord.subjectIds.push(defaultSubject._id);
+      await classRecord.save();
+      subjectId = String(defaultSubject._id);
+    }
+    if (!subjectId || !Types.ObjectId.isValid(subjectId)) {
+      throw new AttendanceWorkflowError('Select a valid subject.', 400, 'INVALID_INPUT');
+    }
+    subject = await Subject.findOne({
+      _id: subjectId,
+      isActive: true,
+      branch: classRecord.branch,
+      semester: classRecord.semester,
+      academicYear: classRecord.academicYear,
+    }).select('_id name').lean();
+    if (!subject) {
+      throw new AttendanceWorkflowError('Subject is unavailable for this class.', 404, 'SUBJECT_NOT_FOUND');
+    }
+    sessionSubjectName = subject.name;
   }
-  if (typeof subjectId !== 'string' || !Types.ObjectId.isValid(subjectId)) {
-    throw new AttendanceWorkflowError('Select a valid subject.', 400, 'INVALID_INPUT');
+  if (!sessionSubjectName) {
+    throw new AttendanceWorkflowError('Enter a subject name.', 400, 'SUBJECT_REQUIRED');
   }
-  if (!classRecord.subjectIds.some((id) => id.equals(subjectId))) {
-    throw new AttendanceWorkflowError(
-      'This subject is not assigned to the selected class.',
-      403,
-      'SUBJECT_NOT_ASSIGNED'
-    );
-  }
-  const subject = await Subject.findOne({
-    _id: subjectId,
-    isActive: true,
-    branch: classRecord.branch,
-    semester: classRecord.semester,
-    academicYear: classRecord.academicYear,
-  }).lean();
-  if (!subject) {
-    throw new AttendanceWorkflowError('Subject is unavailable for this class.', 404, 'SUBJECT_NOT_FOUND');
+  const attendanceSubjectName = sessionSubjectName;
+  const durationSeconds = input.durationSeconds ??
+    (input.durationMinutes === undefined ? undefined : input.durationMinutes * 60);
+  if (
+    durationSeconds === undefined ||
+    !Number.isInteger(durationSeconds) ||
+    durationSeconds < 10 ||
+    durationSeconds > 7200
+  ) {
+    throw new AttendanceWorkflowError('Select a valid attendance duration.', 400, 'INVALID_INPUT');
   }
   const enrollments = await Enrollment.find({
     classId: classRecord._id,
@@ -459,7 +493,7 @@ export async function createAttendanceSession(input: {
   const sessionId = randomUUID();
   const publicToken = randomBytes(32).toString('base64url');
   const blePayload = randomBytes(10).toString('base64url');
-  const expiresAt = new Date(now.getTime() + input.durationMinutes * 60_000);
+  const expiresAt = new Date(now.getTime() + durationSeconds * 1000);
   let session: HydratedDocument<AttendanceSessionFields> | null = null;
   for (let attempt = 0; attempt < ATTENDANCE_CODE_GENERATION_ATTEMPTS; attempt += 1) {
     const attendanceCode = classRecord.kind === 'CLASS'
@@ -479,7 +513,8 @@ export async function createAttendanceSession(input: {
         ...(attendanceCode ? { attendanceCode } : {}),
         blePayload,
         classId: classRecord._id,
-        subjectId: subject._id,
+        ...(subject ? { subjectId: subject._id } : {}),
+        subjectName: attendanceSubjectName,
         teacherId: teacherObjectId,
         enrolledStudentIds,
         academicYear: classRecord.academicYear,
@@ -514,8 +549,8 @@ export async function createAttendanceSession(input: {
   return {
     sessionId: session.sessionId,
     classId: String(classRecord._id),
-    subjectId: String(subject._id),
-    subjectName: subject.name,
+    subjectId: subject ? String(subject._id) : undefined,
+    subjectName: attendanceSubjectName,
     lectureNumber: session.lectureNumber,
     startedAt: session.startedAt,
     expiresAt: session.expiresAt,
@@ -549,7 +584,7 @@ export async function getActiveSessionsForTeacher(teacherId: string) {
         ? session.classId.eventName || 'Event'
         : `${session.classId.branch} · Semester ${session.classId.semester} · Section ${session.classId.section}`
       : 'Class',
-    subjectName: session.subjectId?.name || 'Subject',
+    subjectName: session.subjectName || session.subjectId?.name || 'Subject',
     startedAt: session.startedAt,
     expiresAt: session.expiresAt,
     lectureNumber: session.lectureNumber,
@@ -646,10 +681,12 @@ export async function getPublicSession(
     AcademicClass.findById(session.classId)
       .select('kind eventName eventDescription eventDate venue participantIdentifierLabel collegeName branch semester section geofencing')
       .lean(),
-    Subject.findById(session.subjectId).select('name code').lean(),
+    session.subjectId
+      ? Subject.findById(session.subjectId).select('name code').lean()
+      : Promise.resolve(null),
     User.findById(session.teacherId).select('name').lean(),
   ]);
-  if (!classRecord || !subject || !teacher) {
+  if (!classRecord || !teacher) {
     throw new AttendanceWorkflowError('Session details are unavailable.', 404, 'SESSION_DETAILS_NOT_FOUND');
   }
   if (existingDeviceRecord) {
@@ -673,7 +710,7 @@ export async function getPublicSession(
       branch: classRecord.branch,
       semester: classRecord.semester,
       section: classRecord.section,
-      subjectName: subject.name,
+      subjectName: session.subjectName || subject?.name || 'Subject',
       teacherName: teacher.name,
       startedAt: session.startedAt,
       expiresAt: session.expiresAt,
@@ -702,7 +739,7 @@ export async function getPublicSession(
     branch: classRecord.branch,
     semester: classRecord.semester,
     section: classRecord.section,
-    subjectName: subject.name,
+    subjectName: session.subjectName || subject?.name || 'Subject',
     teacherName: teacher.name,
     startedAt: session.startedAt,
     expiresAt: session.expiresAt,
@@ -1381,7 +1418,10 @@ export async function saveAttendanceSession(sessionId: string, teacherId: string
       action: 'ATTENDANCE_SESSION_SAVED',
       entityType: 'AttendanceSession',
       entityId: sessionId,
-      details: { classId: String(session.classId), subjectId: String(session.subjectId) },
+      details: {
+        classId: String(session.classId),
+        ...(session.subjectId ? { subjectId: String(session.subjectId) } : {}),
+      },
     });
   }
   return getAttendanceSessionReport(sessionId);
@@ -1450,7 +1490,7 @@ export async function getAttendanceSessionReport(sessionId: string) {
       subjectId:
         subjectDetails && typeof subjectDetails === 'object' && '_id' in subjectDetails
           ? String(subjectDetails._id)
-          : String(subjectDetails),
+          : subjectDetails ? String(subjectDetails) : '',
       teacherId:
         teacherDetails && typeof teacherDetails === 'object' && '_id' in teacherDetails
           ? String(teacherDetails._id)
@@ -1462,7 +1502,8 @@ export async function getAttendanceSessionReport(sessionId: string) {
       semester: String(populatedField(classDetails, 'semester') || ''),
       section: String(populatedField(classDetails, 'section') || ''),
       academicYear: session.academicYear,
-      subjectName: String(populatedField(subjectDetails, 'name') || ''),
+      subjectName:
+        session.subjectName || String(populatedField(subjectDetails, 'name') || 'Subject'),
       teacherName: String(populatedField(teacherDetails, 'name') || ''),
       lectureNumber: session.lectureNumber,
       startedAt: session.startedAt,
@@ -1530,8 +1571,9 @@ async function getAttendanceHistory(query: Record<string, unknown>, limit?: numb
       subjectId:
         subjectDetails && typeof subjectDetails === 'object' && '_id' in subjectDetails
           ? String(subjectDetails._id)
-          : String(subjectDetails),
-      subjectName: String(populatedField(subjectDetails, 'name') || ''),
+          : subjectDetails ? String(subjectDetails) : '',
+      subjectName:
+        session.subjectName || String(populatedField(subjectDetails, 'name') || 'Subject'),
       teacherName: String(populatedField(teacherDetails, 'name') || ''),
       lectureNumber: session.lectureNumber,
       startedAt: session.startedAt,
@@ -1821,7 +1863,7 @@ export async function deleteTeacherAttendanceSession(sessionId: string, teacherI
         entityId: sessionId,
         details: {
           classId: String(session.classId),
-          subjectId: String(session.subjectId),
+          ...(session.subjectId ? { subjectId: String(session.subjectId) } : {}),
           attendanceRecordsDeleted: deletedRecords.deletedCount,
         },
       }], { session: dbSession });

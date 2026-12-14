@@ -10,7 +10,8 @@ export interface AttendanceSessionFields {
   attendanceCode?: string;
   blePayload: string;
   classId: Types.ObjectId;
-  subjectId: Types.ObjectId;
+  subjectId?: Types.ObjectId;
+  subjectName?: string;
   teacherId: Types.ObjectId;
   enrolledStudentIds: Types.ObjectId[];
   academicYear: string;
@@ -33,7 +34,8 @@ const attendanceSessionSchema = new Schema<AttendanceSessionFields>(
     attendanceCode: { type: String, match: /^\d{4}$/, select: false },
     blePayload: { type: String, required: true, select: false },
     classId: { type: Schema.Types.ObjectId, ref: 'AcademicClass', required: true },
-    subjectId: { type: Schema.Types.ObjectId, ref: 'Subject', required: true },
+    subjectId: { type: Schema.Types.ObjectId, ref: 'Subject' },
+    subjectName: { type: String, trim: true, maxlength: 160 },
     teacherId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     enrolledStudentIds: [{ type: Schema.Types.ObjectId, ref: 'Student' }],
     academicYear: { type: String, required: true },

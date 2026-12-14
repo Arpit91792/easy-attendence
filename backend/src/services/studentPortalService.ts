@@ -548,7 +548,6 @@ export async function revokeStudentPortalRegistration(
 interface EligibleSession {
   sessionId: string;
   classId: Types.ObjectId;
-  subjectId: Types.ObjectId;
   lectureNumber: number;
   academicYear: string;
   startedAt: Date;
@@ -602,7 +601,7 @@ async function getEligibleSessions(studentId: string): Promise<EligibleSession[]
       },
     ],
   })
-    .select('sessionId classId subjectId lectureNumber academicYear startedAt endedAt status enrolledStudentIds')
+    .select('sessionId classId subjectId subjectName lectureNumber academicYear startedAt endedAt status enrolledStudentIds')
     .populate('classId', 'kind branch semester section geofencing')
     .populate('subjectId', 'name')
     .sort({ startedAt: -1, sessionId: -1 })
@@ -611,6 +610,7 @@ async function getEligibleSessions(studentId: string): Promise<EligibleSession[]
   return sessions.flatMap((session) => {
     const classInfo = session.classId as unknown as EligibleSession['class'] | null;
     const subjectInfo = session.subjectId as unknown as EligibleSession['subject'] | null;
+    const subjectName = session.subjectName || subjectInfo?.name;
     const populatedClass = session.classId as unknown as { _id?: Types.ObjectId } | null;
     const classObjectId = populatedClass?._id || session.classId as Types.ObjectId;
     const rosterSnapshot = session.enrolledStudentIds || [];
@@ -628,7 +628,7 @@ async function getEligibleSessions(studentId: string): Promise<EligibleSession[]
       );
     if (
       !classInfo ||
-      !subjectInfo ||
+      !subjectName ||
       (classInfo.kind && classInfo.kind !== 'CLASS') ||
       (!enrolledInSnapshot && !enrolledInLegacyClass)
     ) {
@@ -637,9 +637,8 @@ async function getEligibleSessions(studentId: string): Promise<EligibleSession[]
     return [{
       ...session,
       classId: classObjectId,
-      subjectId: session.subjectId as unknown as Types.ObjectId,
       class: classInfo,
-      subject: subjectInfo,
+      subject: { name: subjectName },
     }];
   });
 }

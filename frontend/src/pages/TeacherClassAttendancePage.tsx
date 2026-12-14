@@ -69,7 +69,7 @@ interface LiveSession {
   broadcasterStatus: BluetoothStatus;
   status: 'ACTIVE' | 'ENDED' | 'EXPIRED';
   lectureNumber: number;
-  subjectId: string;
+  subjectId?: string;
   subjectName: string;
   savedAt?: string;
   students: SessionStudent[];
@@ -124,9 +124,9 @@ export function TeacherClassAttendancePage() {
   const [startModalOpen, setStartModalOpen] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
-  const [subjectId, setSubjectId] = useState('');
+  const [subjectName, setSubjectName] = useState('');
   const [lectureNumber, setLectureNumber] = useState('1');
-  const [durationMinutes, setDurationMinutes] = useState('10');
+  const [durationSeconds, setDurationSeconds] = useState('600');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | StudentStatus>('ALL');
   const [secondsRemaining, setSecondsRemaining] = useState(0);
@@ -337,15 +337,15 @@ export function TeacherClassAttendancePage() {
     try {
       const request: {
         classId: string;
-        subjectId?: string;
+        subjectName?: string;
         lectureNumber: number;
-        durationMinutes: number;
+        durationSeconds: number;
       } = {
         classId: classRecord.id,
         lectureNumber: Number(lectureNumber),
-        durationMinutes: Number(durationMinutes),
+        durationSeconds: Number(durationSeconds),
       };
-      if (subjectId) request.subjectId = subjectId;
+      if (classRecord.kind === 'CLASS') request.subjectName = subjectName.trim();
       const response = await api.post<{ session: { sessionId: string } }>('/attendance/sessions', {
         ...request,
       });
@@ -494,7 +494,9 @@ export function TeacherClassAttendancePage() {
               size="lg"
               onClick={() => {
                 setError('');
-                setSubjectId(classRecord.subjects.length === 1 ? classRecord.subjects[0].id : '');
+                setSubjectName(classRecord.subjects.length === 1
+                  ? classRecord.subjects[0].name
+                  : '');
                 setStartModalOpen(true);
               }}
               disabled={Boolean(activeSession) || classRecord.totalStudents === 0}
@@ -694,20 +696,23 @@ export function TeacherClassAttendancePage() {
                   ? classRecord.eventName || 'Event'
                   : `${classRecord.branch} · Semester ${classRecord.semester} · Section ${classRecord.section}`} readOnly />
               </label>
-              {classRecord.subjects.length > 0 ? (
+              {classRecord.kind === 'CLASS' && (
                 <label className="block space-y-1.5 text-sm font-medium">
                   Subject
-                  <select required value={subjectId} onChange={(event) => setSubjectId(event.target.value)} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm">
-                    <option value="">Select subject</option>
+                  <Input
+                    list={`class-subjects-${classRecord.id}`}
+                    maxLength={160}
+                    placeholder="Type a subject name"
+                    required
+                    value={subjectName}
+                    onChange={(event) => setSubjectName(event.target.value)}
+                  />
+                  <datalist id={`class-subjects-${classRecord.id}`}>
                     {classRecord.subjects.map((subject: InstitutionSubject) => (
-                      <option key={subject.id} value={subject.id}>{subject.code} · {subject.name}</option>
+                      <option key={subject.id} value={subject.name} label={subject.code} />
                     ))}
-                  </select>
+                  </datalist>
                 </label>
-              ) : (
-                <p className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
-                  Subject: General Attendance (assigned automatically)
-                </p>
               )}
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="block space-y-1.5 text-sm font-medium">
@@ -716,9 +721,11 @@ export function TeacherClassAttendancePage() {
                 </label>
                 <label className="block space-y-1.5 text-sm font-medium">
                   Attendance duration
-                  <select value={durationMinutes} onChange={(event) => setDurationMinutes(event.target.value)} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm">
-                    {[5, 10, 15, 30, 45, 60].map((minutes) => (
-                      <option key={minutes} value={minutes}>{minutes} minutes</option>
+                  <select value={durationSeconds} onChange={(event) => setDurationSeconds(event.target.value)} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm">
+                    {[10, 300, 600, 900, 1800, 2700, 3600].map((seconds) => (
+                      <option key={seconds} value={seconds}>
+                        {seconds < 60 ? `${seconds} seconds` : `${seconds / 60} minutes`}
+                      </option>
                     ))}
                   </select>
                 </label>
