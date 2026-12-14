@@ -105,7 +105,8 @@ export function verifyStudentDeviceProof(
   challenge: string,
   encodedSignature: string
 ) {
-  const signature = signatureRawToDer(decodeBase64Url(encodedSignature));
+  const encoded = decodeBase64Url(encodedSignature);
+  const signature = encoded.length === 64 ? signatureRawToDer(encoded) : encoded;
   try {
     const publicKey = createPublicKey({
       key: Buffer.from(encodedPublicKey, 'base64'),
@@ -161,10 +162,29 @@ async function findStudentWithEligibleEnrollment(student: StudentDocument | null
 }
 
 async function findEnrolledStudent(enrollmentNo: string) {
-  const student = await Student.findOne({
-    enrollmentNo: enrollmentNo.trim().toUpperCase(),
+  const normalizedEnrollmentNo = enrollmentNo.trim().toUpperCase();
+  const projection = '_id enrollmentNo name branch semester section academicYear isActive';
+  let student = await Student.findOne({
+    enrollmentNo: normalizedEnrollmentNo,
     isActive: true,
-  }).select('_id enrollmentNo name branch semester section academicYear isActive');
+  }).select(projection);
+  if (!student) {
+    const escapedEnrollmentNo = normalizedEnrollmentNo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const matches = await Student.find({
+      enrollmentNo: new RegExp(`^${escapedEnrollmentNo}$`, 'i'),
+      isActive: true,
+    })
+      .select(projection)
+      .limit(2);
+    if (matches.length > 1) {
+      throw new StudentPortalError(
+        'More than one active student has this enrollment number. Please contact your college administrator.',
+        409,
+        'AMBIGUOUS_ENROLLMENT'
+      );
+    }
+    student = matches[0] || null;
+  }
   return findStudentWithEligibleEnrollment(student);
 }
 

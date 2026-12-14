@@ -137,9 +137,14 @@ test('student device proof accepts only the registered P-256 key signature', () 
     key: privateKey,
     dsaEncoding: 'ieee-p1363',
   }).toString('base64url');
+  const derSignature = sign('sha256', Buffer.from(challenge), {
+    key: privateKey,
+    dsaEncoding: 'der',
+  }).toString('base64url');
 
   validateStudentDevicePublicKey(encodedPublicKey);
   assert.equal(verifyStudentDeviceProof(encodedPublicKey, challenge, signature), true);
+  assert.equal(verifyStudentDeviceProof(encodedPublicKey, challenge, derSignature), true);
   assert.equal(verifyStudentDeviceProof(encodedPublicKey, 'different-challenge', signature), false);
   assert.throws(() => validateStudentDevicePublicKey('not-a-public-key'));
 });
