@@ -13,6 +13,7 @@ import { AttendancePage } from '@/pages/AttendancePage';
 import { TeacherAttendancePage } from '@/pages/TeacherAttendancePage';
 import { TeacherClassAttendancePage } from '@/pages/TeacherClassAttendancePage';
 import { StudentAttendancePage } from '@/pages/StudentAttendancePage';
+import { StudentPortalPage } from '@/pages/StudentPortalPage';
 
 function HomePage() {
   const { user } = useAuth();
@@ -27,6 +28,7 @@ export function App() {
           <div className="min-h-screen">
             <Routes>
               <Route path="/login" element={<GuestLoginRoute />} />
+              <Route path="/student" element={<StudentPortalPage />} />
               <Route
                 path="/attendance/:sessionId"
                 element={<StudentAttendancePage />}

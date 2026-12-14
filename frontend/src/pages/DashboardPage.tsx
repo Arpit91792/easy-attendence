@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/Card';
 import { api } from '@/lib/api';
 import { InstitutionClass } from '@/lib/institutionalTypes';
+import { StudentPortalAdminCard } from '@/components/dashboard/StudentPortalAdminCard';
 
 interface AttendanceSessionHistory {
   sessionId: string;
@@ -338,6 +339,7 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6">
+    <StudentPortalAdminCard />
     <Card>
       <CardHeader className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">

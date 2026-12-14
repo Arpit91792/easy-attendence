@@ -54,6 +54,8 @@ const attendanceSessionSchema = new Schema<AttendanceSessionFields>(
 );
 
 attendanceSessionSchema.index({ classId: 1, startedAt: -1 });
+attendanceSessionSchema.index({ enrolledStudentIds: 1, status: 1, startedAt: -1 });
+attendanceSessionSchema.index({ classId: 1, status: 1, startedAt: -1 });
 attendanceSessionSchema.index({ teacherId: 1, startedAt: -1 });
 attendanceSessionSchema.index({ status: 1, expiresAt: 1 });
 

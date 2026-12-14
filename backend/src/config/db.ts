@@ -8,6 +8,7 @@ import { AuditLog } from '../models/AuditLog';
 import { Enrollment } from '../models/Enrollment';
 import { Student } from '../models/Student';
 import { StudentDevice } from '../models/StudentDevice';
+import { StudentPortalLoginChallenge } from '../models/StudentPortalLoginChallenge';
 import { Subject } from '../models/Subject';
 import { env } from './env';
 
@@ -207,6 +208,7 @@ export async function connectDatabase(): Promise<boolean> {
       Enrollment.createIndexes(),
       Student.createIndexes(),
       StudentDevice.createIndexes(),
+      StudentPortalLoginChallenge.createIndexes(),
       Subject.createIndexes(),
     ]);
     await AttendanceRecord.createIndexes();

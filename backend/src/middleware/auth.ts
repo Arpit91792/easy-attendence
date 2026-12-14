@@ -3,6 +3,7 @@ import jwt, { JwtPayload } from 'jsonwebtoken';
 import { env } from '../config/env';
 import { User, UserRole } from '../models/User';
 import { asyncHandler } from './asyncHandler';
+import { authenticateStudentToken, StudentPortalIdentity } from '../services/studentPortalService';
 import {
   findLocalTeacherById,
   isDatabaseConnected,
@@ -21,12 +22,17 @@ declare global {
   namespace Express {
     interface Request {
       auth?: AuthenticatedUser;
+      student?: StudentPortalIdentity;
     }
   }
 }
 
 export interface AuthenticatedRequest extends Request {
   auth?: AuthenticatedUser;
+}
+
+export interface AuthenticatedStudentRequest extends Request {
+  student?: StudentPortalIdentity;
 }
 
 const LOGIN_ROLES: UserRole[] = ['SUPER_ADMIN', 'TEACHER'];
@@ -123,6 +129,21 @@ export const requireAuth: RequestHandler = asyncHandler(async (req, res, next) =
     name: user.name,
     email: user.email,
   };
+  next();
+});
+
+export const requireStudentAuth: RequestHandler = asyncHandler(async (req, res, next) => {
+  const token = req.cookies?.smartattend_student;
+  if (!token) {
+    res.status(401).json({ success: false, message: 'Student authentication required.' });
+    return;
+  }
+  const student = await authenticateStudentToken(token);
+  if (!student) {
+    res.status(401).json({ success: false, message: 'Student session is invalid or expired.' });
+    return;
+  }
+  req.student = student;
   next();
 });
 

@@ -697,6 +697,7 @@ export async function endAttendanceSessionHandler(
     const io = req.app.get('io') as SocketIOServer | undefined;
     io?.to(`session:${sessionId}:teachers`).emit('attendance:closed');
     io?.to(`session:${sessionId}:participants`).emit('attendance:closed');
+    io?.emit('student:attendance:updated');
     res.json({ success: true, report });
   } catch (error) {
     if (respondWithWorkflowError(error, res)) return;

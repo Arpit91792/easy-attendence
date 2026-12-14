@@ -41,7 +41,9 @@ export async function isGoogleChromeBrowser(browserNavigator: Navigator): Promis
   if (!/\bChrome\/[\d.]+/i.test(userAgent)) return false;
 
   const brands = navigatorWithBranding.userAgentData?.brands;
-  return Boolean(brands?.some(({ brand }) => brand.toLowerCase() === 'google chrome'));
+  return brands
+    ? brands.some(({ brand }) => brand.toLowerCase() === 'google chrome')
+    : true;
 }
 
 export { UNSUPPORTED_BROWSER_MESSAGE };

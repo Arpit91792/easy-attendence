@@ -11,6 +11,7 @@ import attendanceRoutes from './routes/attendanceRoutes';
 import classRoutes from './routes/classRoutes';
 import subjectRoutes from './routes/subjectRoutes';
 import userRoutes from './routes/userRoutes';
+import studentPortalRoutes from './routes/studentPortalRoutes';
 
 export function createApp() {
   const app = express();
@@ -67,6 +68,7 @@ export function createApp() {
   app.use('/api/classes', classRoutes);
   app.use('/api/subjects', subjectRoutes);
   app.use('/api/users', userRoutes);
+  app.use('/api/student-portal', studentPortalRoutes);
 
   app.use((_req: Request, res: Response) => {
     res.status(404).json({

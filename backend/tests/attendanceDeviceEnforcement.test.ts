@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign } from 'crypto';
 import { test } from 'node:test';
 import { AttendanceRecord } from '../src/models/AttendanceRecord';
 import { Enrollment } from '../src/models/Enrollment';
@@ -16,6 +17,11 @@ import {
   readAttendanceDeviceCookie,
   resolveAttendanceDeviceIdentity,
 } from '../src/services/attendanceDeviceIdentity';
+import {
+  calculateStudentAttendanceSummary,
+  validateStudentDevicePublicKey,
+  verifyStudentDeviceProof,
+} from '../src/services/studentPortalService';
 
 const sessionX = 'session-x';
 const sessionY = 'session-y';
@@ -82,6 +88,47 @@ test('one device cannot mark two students in the same session', async () => {
   const store = new UniqueAttendanceStore();
   assert.equal(await submit(store, sessionX, deviceA, student1), 'ACCEPTED');
   assert.equal(await submit(store, sessionX, deviceA, student2), 'DEVICE_ALREADY_USED');
+});
+
+test('student totals deduplicate sessions and ignore present records outside eligibility', () => {
+  assert.deepEqual(
+    calculateStudentAttendanceSummary(
+      ['session-1', 'session-1', 'session-2', 'session-3'],
+      ['session-1', 'session-3', 'not-eligible']
+    ),
+    {
+      totalSessions: 3,
+      presentSessions: 2,
+      absentSessions: 1,
+      attendancePercentage: 66.67,
+    }
+  );
+});
+
+test('student totals safely return zero attendance for no eligible sessions', () => {
+  assert.deepEqual(calculateStudentAttendanceSummary([], ['stale-session']), {
+    totalSessions: 0,
+    presentSessions: 0,
+    absentSessions: 0,
+    attendancePercentage: 0,
+  });
+});
+
+test('student device proof accepts only the registered P-256 key signature', () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ec', {
+    namedCurve: 'prime256v1',
+  });
+  const encodedPublicKey = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  const challenge = 'one-time-device-challenge';
+  const signature = sign('sha256', Buffer.from(challenge), {
+    key: privateKey,
+    dsaEncoding: 'ieee-p1363',
+  }).toString('base64url');
+
+  validateStudentDevicePublicKey(encodedPublicKey);
+  assert.equal(verifyStudentDeviceProof(encodedPublicKey, challenge, signature), true);
+  assert.equal(verifyStudentDeviceProof(encodedPublicKey, 'different-challenge', signature), false);
+  assert.throws(() => validateStudentDevicePublicKey('not-a-public-key'));
 });
 
 test('different devices may mark different students in the same session', async () => {

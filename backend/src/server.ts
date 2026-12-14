@@ -175,9 +175,13 @@ async function bootstrap() {
   app.set('io', io);
   const expiryTimer = setInterval(() => {
     if (mongoose.connection.readyState !== 1) return;
-    void expireAttendanceSessions().catch((error) => {
-      console.error('[Attendance] Failed to expire sessions:', error);
-    });
+    void expireAttendanceSessions()
+      .then((sessionIds) => {
+        if (sessionIds.length > 0) io.emit('student:attendance:updated');
+      })
+      .catch((error) => {
+        console.error('[Attendance] Failed to expire sessions:', error);
+      });
   }, 15_000);
   expiryTimer.unref();
 

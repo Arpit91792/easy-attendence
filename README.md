@@ -2,10 +2,10 @@
 
 SmartAttend is being developed phase by phase. The repository includes an
 Atlas-backed class and attendance-session workflow, a teacher BLE broadcaster
-scaffold, live session updates, and saved attendance reports. It is not
-production-ready: student device enrollment, an Android student scanning app,
-hardware testing, load testing, and several administrative workflows remain
-unfinished. Browser BLE scanning is limited to supported browsers and devices.
+scaffold, live session updates, saved attendance reports, and a device-bound
+student attendance portal. It is not production-ready: hardware testing, load
+testing, and several administrative workflows remain unfinished. Browser BLE
+scanning is limited to supported browsers and devices.
 
 ## Project Structure
 
@@ -114,6 +114,17 @@ npm run build
   is marked. QR check-in does not verify Bluetooth or physical location.
 - Ending a session expires its link, marks remaining enrolled students absent,
   and updates the teacher view in real time.
+- Student Portal is available at
+  `https://easy-attendence-frontend.vercel.app/student`. Students authenticate
+  with their enrollment number and a P-256 browser device credential. The
+  private key remains in browser IndexedDB; an administrator registers the
+  student's device ID and public key from the Admin dashboard. Device resets
+  are administrator-only and audited.
+- The student dashboard derives totals from completed `ENDED` and `EXPIRED`
+  class sessions, uses each session's enrollment snapshot, and counts missing
+  Present records as Absent. Active sessions, non-class events, and sessions
+  without student eligibility are excluded. History timestamps are displayed
+  in Asia/Kolkata time.
 - The rotating QR check-in works without an app. The optional Android teacher
   BLE broadcaster is only needed for BLE-signal verification.
 
@@ -122,12 +133,26 @@ npm run build
 - Forgot-password email delivery and account invitations/activation workflow.
 - Automated role/auth integration tests.
 - Bulk student imports and broader administrative management workflows.
-- Authenticated student-device registration/replacement and enforcement of
-  registered device identity. Browser-generated per-session IDs are not a
-  permanent or trusted device identity.
 - BLE payload challenge/response hardening. Broadcast payloads and
   client-reported RSSI are not proof of physical presence and must not be used
   as a production security boundary.
+
+The rotating QR attendance check-in uses a separate attendance browser identity;
+it is not the student's Student Portal login credential.
+
+### Student device setup
+
+1. Deploy the backend and frontend with the existing MongoDB, JWT, Vercel, and
+   Render configuration described above. MongoDB startup creates the student
+   login-challenge TTL index and attendance-history indexes.
+2. Share the `/student` link. On an unregistered browser, the student enters
+   their enrollment number and prepares a device credential in Google Chrome.
+3. The student gives the administrator the displayed device ID and public key.
+   The Admin dashboard's **Student Portal** card registers the credential.
+   The student's private key must never be shared.
+4. The student signs in from that same browser profile. A replacement device
+   requires an administrator to reset the previous registration before the new
+   device can be registered.
 - Native student BLE scanner apps for platforms that do not support browser BLE,
   if device-level verification is required there, and a background-capable
   Android broadcaster service.

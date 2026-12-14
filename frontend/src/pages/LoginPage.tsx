@@ -4,8 +4,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import axios from 'axios';
 import { motion } from 'framer-motion';
-import { ShieldCheck, Lock, Mail } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { ShieldCheck, Lock, Mail, GraduationCap } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
@@ -113,6 +113,16 @@ export function LoginPage() {
                 {isSubmitting ? 'Signing in...' : 'Sign In'}
               </Button>
             </form>
+            <div className="mt-5 border-t border-border pt-4 text-center">
+              <p className="text-xs text-muted-foreground">Are you a student?</p>
+              <Link
+                to="/student"
+                className="mt-2 inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-primary hover:bg-accent"
+              >
+                <GraduationCap className="h-4 w-4" />
+                Student Portal
+              </Link>
+            </div>
           </CardContent>
         </Card>
       </motion.div>

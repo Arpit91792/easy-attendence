@@ -19,8 +19,16 @@ api.interceptors.response.use(
     const request = error.config as RetriableRequest | undefined;
     const url = request?.url ?? '';
     const isAuthEndpoint = /\/auth\/(login|logout|refresh)$/.test(url);
+    const isStudentPortalEndpoint =
+      /\/student-portal\/(?:login(?:\/challenge)?|logout|me|summary|history(?:\/|$))/.test(url);
 
-    if (error.response?.status !== 401 || !request || request._authRetry || isAuthEndpoint) {
+    if (
+      error.response?.status !== 401 ||
+      !request ||
+      request._authRetry ||
+      isAuthEndpoint ||
+      isStudentPortalEndpoint
+    ) {
       return Promise.reject(error);
     }
 
