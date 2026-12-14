@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { io } from 'socket.io-client';
 import {
@@ -11,7 +11,6 @@ import {
   KeyRound,
   LogOut,
   RefreshCw,
-  Search,
   ShieldCheck,
   UserRound,
   X,
@@ -67,26 +66,6 @@ interface HistoryPage {
   total: number;
   pages: number;
 }
-
-interface HistoryFilters {
-  status: 'ALL' | 'PRESENT' | 'ABSENT';
-  from: string;
-  to: string;
-  className: string;
-  month: string;
-  semester: string;
-  search: string;
-}
-
-const EMPTY_FILTERS: HistoryFilters = {
-  status: 'ALL',
-  from: '',
-  to: '',
-  className: '',
-  month: '',
-  semester: '',
-  search: '',
-};
 
 function getErrorMessage(error: unknown, fallback: string) {
   return axios.isAxiosError<{ message?: string }>(error)
@@ -155,7 +134,6 @@ export function StudentPortalPage() {
     total: 0,
     pages: 0,
   });
-  const [filters, setFilters] = useState<HistoryFilters>(EMPTY_FILTERS);
   const [page, setPage] = useState(1);
   const [enrollmentNo, setEnrollmentNo] = useState('');
   const [detail, setDetail] = useState<AttendanceHistoryItem | null>(null);
@@ -163,12 +141,6 @@ export function StudentPortalPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [loggingIn, setLoggingIn] = useState(false);
   const [error, setError] = useState('');
-
-  const queryFilters = useMemo(() => ({
-    ...filters,
-    page,
-    limit: pagination.limit,
-  }), [filters, page, pagination.limit]);
 
   const loadDashboard = useCallback(async (showSpinner = true) => {
     if (showSpinner) setRefreshing(true);
@@ -181,9 +153,7 @@ export function StudentPortalPage() {
           sessions: AttendanceHistoryItem[];
           pagination: HistoryPage;
         }>('/student-portal/history', {
-          params: Object.fromEntries(
-            Object.entries(queryFilters).filter(([, value]) => value !== '')
-          ),
+          params: { page, limit: pagination.limit },
         }),
       ]);
       setProfile(profileResponse.data.student);
@@ -204,7 +174,7 @@ export function StudentPortalPage() {
       setRefreshing(false);
       setLoading(false);
     }
-  }, [queryFilters]);
+  }, [page, pagination.limit]);
 
   const loadDashboardRef = useRef(loadDashboard);
   useEffect(() => {
@@ -280,11 +250,6 @@ export function StudentPortalPage() {
     } catch (logoutError) {
       setError(getErrorMessage(logoutError, 'Unable to sign out. Please try again.'));
     }
-  };
-
-  const updateFilter = (key: keyof HistoryFilters, value: string) => {
-    setFilters((current) => ({ ...current, [key]: value }));
-    setPage(1);
   };
 
   const showSessionDetail = async (sessionId: string) => {
@@ -459,71 +424,11 @@ export function StudentPortalPage() {
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <label className="space-y-1 text-xs font-medium">
-                Attendance status
-                <select
-                  className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
-                  value={filters.status}
-                  onChange={(event) => updateFilter('status', event.target.value)}
-                >
-                  <option value="ALL">All Sessions</option>
-                  <option value="PRESENT">Present</option>
-                  <option value="ABSENT">Absent</option>
-                </select>
-              </label>
-              <label className="space-y-1 text-xs font-medium">
-                Start date
-                <Input type="date" value={filters.from} onChange={(event) => updateFilter('from', event.target.value)} />
-              </label>
-              <label className="space-y-1 text-xs font-medium">
-                End date
-                <Input type="date" value={filters.to} onChange={(event) => updateFilter('to', event.target.value)} />
-              </label>
-              <label className="space-y-1 text-xs font-medium">
-                Month
-                <Input type="month" value={filters.month} onChange={(event) => updateFilter('month', event.target.value)} />
-              </label>
-              <label className="space-y-1 text-xs font-medium">
-                Class / Subject
-                <Input
-                  value={filters.className}
-                  placeholder="Filter by class or subject"
-                  onChange={(event) => updateFilter('className', event.target.value)}
-                />
-              </label>
-              <label className="space-y-1 text-xs font-medium">
-                Semester
-                <select
-                  className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
-                  value={filters.semester}
-                  onChange={(event) => updateFilter('semester', event.target.value)}
-                >
-                  <option value="">All semesters</option>
-                  {[...new Set([profile.semester, ...sessions.map((session) => session.semester)])]
-                    .filter(Boolean)
-                    .map((semester) => <option key={semester} value={semester}>{semester}</option>)}
-                </select>
-              </label>
-              <label className="space-y-1 text-xs font-medium sm:col-span-2">
-                Search
-                <span className="relative block">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    className="pl-9"
-                    value={filters.search}
-                    placeholder="Search subject, branch, semester or section"
-                    onChange={(event) => updateFilter('search', event.target.value)}
-                  />
-                </span>
-              </label>
-            </div>
-
             {loading ? (
               <p className="py-8 text-center text-sm text-muted-foreground">Loading your attendance history…</p>
             ) : sessions.length === 0 ? (
               <p className="py-8 text-center text-sm text-muted-foreground">
-                No completed eligible sessions match these filters.
+                No completed sessions are available yet.
               </p>
             ) : (
               <>
