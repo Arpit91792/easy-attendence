@@ -16,12 +16,20 @@ import {
   updateClass,
   updateClassGeofencing,
 } from '../services/classService';
+import {
+  MAX_GEOFENCE_RADIUS_METERS,
+  MIN_GEOFENCE_RADIUS_METERS,
+} from '../services/geofencingService';
 
 const geofencingSchema = z.object({
   enabled: z.boolean(),
   latitude: z.number().finite().min(-90).max(90).optional(),
   longitude: z.number().finite().min(-180).max(180).optional(),
-  radius: z.number().finite().min(5).max(50).default(50),
+  radius: z.number()
+    .finite()
+    .min(MIN_GEOFENCE_RADIUS_METERS)
+    .max(MAX_GEOFENCE_RADIUS_METERS)
+    .default(MAX_GEOFENCE_RADIUS_METERS),
 }).superRefine((value, context) => {
   if (value.enabled && (value.latitude === undefined || value.longitude === undefined)) {
     context.addIssue({

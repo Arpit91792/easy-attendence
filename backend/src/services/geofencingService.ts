@@ -11,6 +11,9 @@ export interface GeofenceBoundary {
   radius: number;
 }
 
+export const MIN_GEOFENCE_RADIUS_METERS = 5;
+export const MAX_GEOFENCE_RADIUS_METERS = 50;
+
 export function calculateDistanceMeters(
   latitude1: number,
   longitude1: number,

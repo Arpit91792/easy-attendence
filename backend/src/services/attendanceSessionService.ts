@@ -14,7 +14,10 @@ import { classifyAttendanceConflict } from './attendanceConflict';
 import { hashAttendanceDeviceId } from './attendanceDeviceIdentity';
 import {
   calculateDistanceMeters,
+  GeofenceBoundary,
   isLocationWithinGeofence,
+  MAX_GEOFENCE_RADIUS_METERS,
+  MIN_GEOFENCE_RADIUS_METERS,
   StudentLocationInput,
   validateLocationInput,
 } from './geofencingService';
@@ -182,21 +185,53 @@ function activeSessionError() {
   );
 }
 
-export async function verifyGeofence(
+type GeofencingConfiguration = {
+  enabled?: boolean;
+  latitude?: number;
+  longitude?: number;
+  radius?: number;
+};
+
+function createGeofenceBoundary(geofencing: GeofencingConfiguration): GeofenceBoundary {
+  const { latitude, longitude, radius } = geofencing;
+  if (
+    typeof latitude !== 'number' ||
+    !Number.isFinite(latitude) ||
+    latitude < -90 ||
+    latitude > 90 ||
+    typeof longitude !== 'number' ||
+    !Number.isFinite(longitude) ||
+    longitude < -180 ||
+    longitude > 180 ||
+    typeof radius !== 'number' ||
+    !Number.isFinite(radius) ||
+    radius < MIN_GEOFENCE_RADIUS_METERS ||
+    radius > MAX_GEOFENCE_RADIUS_METERS
+  ) {
+    throw new AttendanceWorkflowError(
+      'Class geofencing configuration is invalid. Attendance cannot be marked.',
+      500,
+      'INVALID_CLASS_LOCATION'
+    );
+  }
+  return { latitude, longitude, radius };
+}
+
+async function resolveGeofenceBoundary(
   classId: Types.ObjectId,
   studentId: Types.ObjectId,
-  location?: StudentLocationInput
+  geofencing: GeofencingConfiguration | undefined
 ) {
-  const classRecord = await AcademicClass.findById(classId).select('geofencing').lean();
-  const geofencing = classRecord?.geofencing;
-  if (!geofencing?.enabled) {
-    return { enabled: false, verified: true, verifiedAt: new Date(), distanceInMeters: undefined, accuracyInMeters: undefined };
-  }
-  if (
-    typeof geofencing.latitude !== 'number' ||
-    typeof geofencing.longitude !== 'number' ||
-    typeof geofencing.radius !== 'number'
-  ) {
+  if (!geofencing?.enabled) return null;
+  try {
+    return createGeofenceBoundary(geofencing);
+  } catch (error) {
+    if (
+      !(error instanceof AttendanceWorkflowError) ||
+      error.code !== 'INVALID_CLASS_LOCATION'
+    ) {
+      throw error;
+    }
     await AuditLog.create({
       actorId: studentId,
       action: 'LOCATION_VERIFICATION_FAILED',
@@ -205,7 +240,23 @@ export async function verifyGeofence(
       reason: 'INVALID_CLASS_LOCATION',
       details: { enabled: true },
     });
-    throw new AttendanceWorkflowError('Location verification is unavailable for this class.', 500, 'INVALID_CLASS_LOCATION');
+    throw error;
+  }
+}
+
+export async function verifyGeofence(
+  classId: Types.ObjectId,
+  studentId: Types.ObjectId,
+  location?: StudentLocationInput
+) {
+  const classRecord = await AcademicClass.findById(classId).select('geofencing').lean();
+  const boundary = await resolveGeofenceBoundary(
+    classId,
+    studentId,
+    classRecord?.geofencing
+  );
+  if (!boundary) {
+    return { enabled: false, verified: true, verifiedAt: new Date(), distanceInMeters: undefined, accuracyInMeters: undefined };
   }
   if (!location) {
     throw new AttendanceWorkflowError('Current GPS location is required.', 400, 'LOCATION_REQUIRED');
@@ -234,12 +285,12 @@ export async function verifyGeofence(
     throw new AttendanceWorkflowError(messages[validationFailure], 400, validationFailure);
   }
   const distance = calculateDistanceMeters(
-    geofencing.latitude,
-    geofencing.longitude,
+    boundary.latitude,
+    boundary.longitude,
     location.latitude,
     location.longitude
   );
-  if (distance > geofencing.radius) {
+  if (distance > boundary.radius) {
     await AuditLog.create({
       actorId: studentId,
       action: 'LOCATION_VERIFICATION_FAILED',
@@ -252,7 +303,7 @@ export async function verifyGeofence(
       'You are outside the allowed attendance location.',
       403,
       'OUTSIDE_GEOFENCE',
-      { distanceInMeters: Math.round(distance * 10) / 10, radiusInMeters: geofencing.radius }
+      { distanceInMeters: Math.round(distance * 10) / 10, radiusInMeters: boundary.radius }
     );
   }
   return {
@@ -1340,19 +1391,19 @@ export async function markPresentFromGeofence(input: {
     }>('classId', 'kind isActive geofencing')
     .sort({ startedAt: -1 })
     .lean();
-  const candidates = activeSessions.filter((session) => {
+  const candidates: typeof activeSessions = [];
+  for (const session of activeSessions) {
     const classRecord = session.classId;
-    const geofencing = classRecord?.geofencing;
-    return Boolean(
-      classRecord?.isActive &&
-      classRecord.kind === 'CLASS' &&
-      geofencing?.enabled &&
-      typeof geofencing.latitude === 'number' &&
-      typeof geofencing.longitude === 'number' &&
-      typeof geofencing.radius === 'number' &&
-      isLocationWithinGeofence(input.location, geofencing)
+    if (!classRecord?.isActive || classRecord.kind !== 'CLASS') continue;
+    const boundary = await resolveGeofenceBoundary(
+      classRecord._id,
+      studentId,
+      classRecord.geofencing
     );
-  });
+    if (boundary && isLocationWithinGeofence(input.location, boundary)) {
+      candidates.push(session);
+    }
+  }
   if (candidates.length === 0) return [];
 
   const validationFailure = validateLocationInput(
