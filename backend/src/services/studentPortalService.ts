@@ -2,6 +2,7 @@ import { createPublicKey, randomBytes, randomUUID, verify as verifySignature } f
 import jwt from 'jsonwebtoken';
 import { Types } from 'mongoose';
 import { env } from '../config/env';
+import { AcademicClass } from '../models/AcademicClass';
 import { AttendanceRecord } from '../models/AttendanceRecord';
 import { AttendanceSession } from '../models/AttendanceSession';
 import { Enrollment } from '../models/Enrollment';
@@ -11,6 +12,8 @@ import { StudentPortalLoginChallenge } from '../models/StudentPortalLoginChallen
 
 const LOGIN_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const STUDENT_TOKEN_TTL_SECONDS = 12 * 60 * 60;
+const ENROLLMENT_NOT_FOUND_MESSAGE =
+  'Enrollment number not found. Please contact your college administrator.';
 
 export class StudentPortalError extends Error {
   constructor(
@@ -38,6 +41,21 @@ export interface StudentHistoryFilters {
   search?: string;
   page: number;
   limit: number;
+}
+
+export interface AdminStudentRecord {
+  id: string;
+  name: string;
+  enrollmentNo: string;
+  branch: string;
+  semester: string;
+  section: string;
+  collegeName: string;
+  deviceId?: string;
+  registrationDate?: Date;
+  lastLoginAt?: Date;
+  deviceStatus: 'Registered' | 'Registration Revoked' | 'Not Registered';
+  accountStatus: 'Active' | 'Deactivated';
 }
 
 function decodeBase64Url(value: string) {
@@ -102,48 +120,80 @@ export function validateStudentDevicePublicKey(publicKey: string) {
   }
 }
 
-export async function createStudentLoginChallenge(enrollmentNo: string, deviceId: string) {
+async function findStudentWithEligibleEnrollment(student: Awaited<ReturnType<typeof Student.findOne>>) {
+  if (!student) {
+    throw new StudentPortalError(ENROLLMENT_NOT_FOUND_MESSAGE, 404, 'ENROLLMENT_NOT_FOUND');
+  }
+  const enrollments = await Enrollment.find({ studentId: student._id, isActive: true })
+    .select('classId')
+    .populate('classId', 'kind isActive collegeName')
+    .lean();
+  const eligibleClass = enrollments.find((enrollment) => {
+    const classRecord = enrollment.classId as unknown as {
+      kind?: string;
+      isActive?: boolean;
+    } | null;
+    return classRecord?.kind === 'CLASS' && classRecord.isActive === true;
+  });
+  if (!eligibleClass) {
+    throw new StudentPortalError(ENROLLMENT_NOT_FOUND_MESSAGE, 404, 'ENROLLMENT_NOT_FOUND');
+  }
+  return { student, enrollments };
+}
+
+async function findEnrolledStudent(enrollmentNo: string) {
   const student = await Student.findOne({
     enrollmentNo: enrollmentNo.trim().toUpperCase(),
     isActive: true,
-  }).select('_id');
-  if (!student) {
-    throw new StudentPortalError(
-      'No active student account is available for this device.',
-      401,
-      'STUDENT_DEVICE_NOT_REGISTERED'
-    );
-  }
-  const device = await StudentDevice.findOne({
-    deviceId,
+  }).select('_id enrollmentNo name branch semester section academicYear isActive');
+  return findStudentWithEligibleEnrollment(student);
+}
+
+export async function createStudentLoginChallenge(enrollmentNo: string, deviceId: string) {
+  const { student } = await findEnrolledStudent(enrollmentNo);
+  const activeDevice = await StudentDevice.findOne({
     studentId: student._id,
     isActive: true,
-  }).select('_id');
-  if (!device) {
+  }).select('deviceId');
+  if (activeDevice && activeDevice.deviceId !== deviceId) {
     throw new StudentPortalError(
-      'No active student account is available for this device.',
-      401,
-      'STUDENT_DEVICE_NOT_REGISTERED'
+      'This student account is already registered on another device. Please contact your administrator to reset your device registration.',
+      409,
+      'DEVICE_ALREADY_REGISTERED'
     );
+  }
+  if (!activeDevice) {
+    const revokedDevice = await StudentDevice.exists({ studentId: student._id, deviceId });
+    if (revokedDevice) {
+      throw new StudentPortalError(
+        'This device registration was revoked. Register from a different device.',
+        403,
+        'DEVICE_REVOKED'
+      );
+    }
   }
 
   const challengeId = randomUUID();
   const challenge = randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + LOGIN_CHALLENGE_TTL_MS);
+  const mode = activeDevice ? 'LOGIN' : 'REGISTER';
   await StudentPortalLoginChallenge.create({
     challengeId,
     challenge,
     studentId: student._id,
     deviceId,
+    mode,
     expiresAt,
   });
-  return { challengeId, challenge, expiresAt };
+  return { challengeId, challenge, mode, expiresAt };
 }
 
-export async function authenticateStudentDevice(
+async function consumeStudentChallenge(
   challengeId: string,
   deviceId: string,
-  encodedSignature: string
+  mode: 'LOGIN' | 'REGISTER',
+  signature: string,
+  publicKey?: string
 ) {
   const now = new Date();
   const challenge = await StudentPortalLoginChallenge.findOne({
@@ -151,39 +201,37 @@ export async function authenticateStudentDevice(
     deviceId,
     expiresAt: { $gt: now },
   }).lean();
-  if (!challenge) {
+  if (!challenge || (challenge.mode || 'LOGIN') !== mode) {
     throw new StudentPortalError(
-      'The device verification has expired. Try signing in again.',
+      'The device verification has expired. Try again.',
       401,
       'CHALLENGE_EXPIRED'
     );
   }
-  const device = await StudentDevice.findOne({
-    studentId: challenge.studentId,
-    deviceId,
-    isActive: true,
-  }).select('publicKey');
   const student = await Student.findOne({
     _id: challenge.studentId,
     isActive: true,
-  }).select('_id');
-  if (!device || !student) {
+  }).select('_id enrollmentNo name branch semester section academicYear isActive');
+  const eligibleStudent = await findStudentWithEligibleEnrollment(student);
+  const storedDevice = mode === 'LOGIN'
+    ? await StudentDevice.findOne({
+        studentId: eligibleStudent.student._id,
+        deviceId,
+        isActive: true,
+      }).select('publicKey')
+    : null;
+  const keyToVerify = mode === 'LOGIN' ? storedDevice?.publicKey : publicKey;
+  if (!keyToVerify) {
     throw new StudentPortalError(
-      'The registered student device is unavailable.',
+      mode === 'LOGIN' ? 'This device registration is no longer active.' : 'A device public key is required.',
       401,
-      'DEVICE_REVOKED'
+      mode === 'LOGIN' ? 'DEVICE_REVOKED' : 'INVALID_PUBLIC_KEY'
     );
   }
-
-  const valid = verifyStudentDeviceProof(
-    device.publicKey,
-    challenge.challenge,
-    encodedSignature
-  );
-  if (!valid) {
+  if (mode === 'REGISTER') validateStudentDevicePublicKey(keyToVerify);
+  if (!verifyStudentDeviceProof(keyToVerify, challenge.challenge, signature)) {
     throw new StudentPortalError('This device could not be verified.', 401, 'INVALID_DEVICE_PROOF');
   }
-
   const consumed = await StudentPortalLoginChallenge.findOneAndDelete({
     _id: challenge._id,
     expiresAt: { $gt: now },
@@ -195,13 +243,83 @@ export async function authenticateStudentDevice(
       'CHALLENGE_USED'
     );
   }
+  return eligibleStudent.student;
+}
 
-  const token = jwt.sign(
+function createStudentAccessToken(studentId: string, deviceId: string) {
+  return jwt.sign(
     { role: 'STUDENT', deviceId },
     env.JWT_SECRET,
-    { subject: String(student._id), expiresIn: STUDENT_TOKEN_TTL_SECONDS }
+    { subject: studentId, expiresIn: STUDENT_TOKEN_TTL_SECONDS }
   );
-  return { token, studentId: String(student._id) };
+}
+
+export async function authenticateStudentDevice(
+  challengeId: string,
+  deviceId: string,
+  encodedSignature: string
+) {
+  const student = await consumeStudentChallenge(
+    challengeId,
+    deviceId,
+    'LOGIN',
+    encodedSignature
+  );
+  const device = await StudentDevice.findOneAndUpdate(
+    { studentId: student._id, deviceId, isActive: true },
+    { $set: { lastLoginAt: new Date() } },
+    { new: true }
+  ).select('_id');
+  if (!device) {
+    throw new StudentPortalError('This device registration is no longer active.', 401, 'DEVICE_REVOKED');
+  }
+  return {
+    token: createStudentAccessToken(String(student._id), deviceId),
+    studentId: String(student._id),
+  };
+}
+
+export async function registerStudentFromDevice(
+  challengeId: string,
+  deviceId: string,
+  publicKey: string,
+  encodedSignature: string
+) {
+  const student = await consumeStudentChallenge(
+    challengeId,
+    deviceId,
+    'REGISTER',
+    encodedSignature,
+    publicKey
+  );
+  try {
+    const now = new Date();
+    await StudentDevice.create({
+      studentId: student._id,
+      deviceId,
+      publicKey,
+      isActive: true,
+      lastLoginAt: now,
+    });
+  } catch (error) {
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === 11000
+    ) {
+      throw new StudentPortalError(
+        'This student account is already registered on another device. Please contact your administrator to reset your device registration.',
+        409,
+        'DEVICE_ALREADY_REGISTERED'
+      );
+    }
+    throw error;
+  }
+  return {
+    token: createStudentAccessToken(String(student._id), deviceId),
+    studentId: String(student._id),
+  };
 }
 
 export async function authenticateStudentToken(token: string): Promise<StudentPortalIdentity | null> {
@@ -238,9 +356,22 @@ export async function getStudentPortalProfile(studentId: string) {
   if (!student) {
     throw new StudentPortalError('Student account is unavailable.', 401, 'STUDENT_UNAVAILABLE');
   }
-  const device = await StudentDevice.findOne({ studentId, isActive: true })
+  const [device, enrollments] = await Promise.all([
+    StudentDevice.findOne({ studentId, isActive: true })
     .select('deviceId createdAt')
-    .lean();
+      .lean(),
+    Enrollment.find({ studentId, isActive: true })
+      .select('classId')
+      .populate('classId', 'kind isActive collegeName')
+      .lean(),
+  ]);
+  const classRecord = enrollments
+    .map((enrollment) => enrollment.classId as unknown as {
+      kind?: string;
+      isActive?: boolean;
+      collegeName?: string;
+    } | null)
+    .find((record) => record?.kind === 'CLASS' && record.isActive);
   return {
     id: String(student._id),
     name: student.name,
@@ -249,10 +380,160 @@ export async function getStudentPortalProfile(studentId: string) {
     semester: student.semester,
     section: student.section,
     academicYear: student.academicYear,
+    collegeName: classRecord?.collegeName || '',
     accountStatus: 'Active',
     deviceRegistrationStatus: device ? 'Registered' : 'Not registered',
     deviceRegisteredAt: device?.createdAt,
   };
+}
+
+export async function listAdminStudents(search?: string): Promise<AdminStudentRecord[]> {
+  const classes = await AcademicClass.find({
+    kind: 'CLASS',
+    isActive: true,
+  }).select('_id collegeName branch semester section').lean();
+  if (classes.length === 0) return [];
+
+  const enrollments = await Enrollment.find({
+    classId: { $in: classes.map((classRecord) => classRecord._id) },
+    isActive: true,
+  })
+    .select('studentId classId')
+    .sort({ enrolledAt: 1 })
+    .lean();
+  const studentIds = [...new Set(enrollments.map(({ studentId }) => String(studentId)))];
+  if (studentIds.length === 0) return [];
+
+  const studentQuery: Record<string, unknown> = {
+    _id: { $in: studentIds },
+  };
+  const term = search?.trim();
+  if (term) {
+    const safeTerm = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    studentQuery.$or = [
+      { name: { $regex: safeTerm, $options: 'i' } },
+      { enrollmentNo: { $regex: safeTerm, $options: 'i' } },
+      { branch: { $regex: safeTerm, $options: 'i' } },
+      { section: { $regex: safeTerm, $options: 'i' } },
+    ];
+  }
+  const students = await Student.find(studentQuery)
+    .select('name enrollmentNo branch semester section isActive')
+    .sort({ name: 1, enrollmentNo: 1 })
+    .limit(500)
+    .lean();
+  if (students.length === 0) return [];
+
+  const selectedIds = students.map(({ _id }) => _id);
+  const selectedEnrollments = enrollments.filter(({ studentId }) =>
+    selectedIds.some((id) => id.equals(studentId))
+  );
+  const classById = new Map(classes.map((classRecord) => [String(classRecord._id), classRecord]));
+  const devices = await StudentDevice.find({ studentId: { $in: selectedIds } })
+    .select('studentId deviceId isActive createdAt lastLoginAt revokedAt replacedAt')
+    .sort({ createdAt: -1 })
+    .lean();
+  const latestDeviceByStudent = new Map<string, typeof devices[number]>();
+  for (const device of devices) {
+    const key = String(device.studentId);
+    if (!latestDeviceByStudent.has(key)) latestDeviceByStudent.set(key, device);
+  }
+
+  return students.map((student) => {
+    const enrollment = selectedEnrollments.find(
+      (item) => String(item.studentId) === String(student._id)
+    );
+    const classRecord = enrollment ? classById.get(String(enrollment.classId)) : undefined;
+    const device = latestDeviceByStudent.get(String(student._id));
+    return {
+      id: String(student._id),
+      name: student.name,
+      enrollmentNo: student.enrollmentNo,
+      branch: student.branch,
+      semester: student.semester,
+      section: student.section,
+      collegeName: classRecord?.collegeName || '',
+      deviceId: device?.deviceId,
+      registrationDate: device?.createdAt,
+      lastLoginAt: device?.lastLoginAt,
+      deviceStatus: device?.isActive
+        ? 'Registered'
+        : device?.revokedAt || device?.replacedAt
+          ? 'Registration Revoked'
+          : 'Not Registered',
+      accountStatus: student.isActive ? 'Active' : 'Deactivated',
+    };
+  });
+}
+
+export async function getAdminStudent(studentId: string): Promise<AdminStudentRecord | null> {
+  if (!Types.ObjectId.isValid(studentId)) return null;
+  const student = await Student.findById(studentId)
+    .select('name enrollmentNo branch semester section isActive')
+    .lean();
+  if (!student) return null;
+  const enrollment = await Enrollment.findOne({ studentId: student._id, isActive: true })
+    .select('classId')
+    .sort({ enrolledAt: 1 })
+    .populate('classId', 'kind isActive collegeName')
+    .lean();
+  const classRecord = enrollment?.classId as unknown as {
+    kind?: string;
+    isActive?: boolean;
+    collegeName?: string;
+  } | null;
+  if (!classRecord || classRecord.kind !== 'CLASS' || !classRecord.isActive) return null;
+  const device = await StudentDevice.findOne({ studentId: student._id })
+    .select('deviceId isActive createdAt lastLoginAt revokedAt replacedAt')
+    .sort({ createdAt: -1 })
+    .lean();
+  return {
+    id: String(student._id),
+    name: student.name,
+    enrollmentNo: student.enrollmentNo,
+    branch: student.branch,
+    semester: student.semester,
+    section: student.section,
+    collegeName: classRecord.collegeName || '',
+    deviceId: device?.deviceId,
+    registrationDate: device?.createdAt,
+    lastLoginAt: device?.lastLoginAt,
+    deviceStatus: device?.isActive
+      ? 'Registered' as const
+      : device?.revokedAt || device?.replacedAt
+        ? 'Registration Revoked' as const
+        : 'Not Registered' as const,
+    accountStatus: student.isActive ? 'Active' as const : 'Deactivated' as const,
+  };
+}
+
+export async function revokeStudentPortalRegistration(
+  studentId: string,
+  adminId: string
+) {
+  if (!Types.ObjectId.isValid(studentId)) {
+    throw new StudentPortalError('Student was not found.', 404, 'STUDENT_NOT_FOUND');
+  }
+  const device = await StudentDevice.findOneAndUpdate(
+    { studentId, isActive: true },
+    {
+      $set: {
+        isActive: false,
+        revokedAt: new Date(),
+        revokedBy: new Types.ObjectId(adminId),
+        replacedAt: new Date(),
+      },
+    },
+    { new: true }
+  ).select('deviceId');
+  if (!device) {
+    throw new StudentPortalError(
+      'This student has no active device registration.',
+      404,
+      'DEVICE_NOT_FOUND'
+    );
+  }
+  return { studentId, deviceId: device.deviceId };
 }
 
 interface EligibleSession {
@@ -483,74 +764,4 @@ export async function getStudentAttendanceSessionDetail(studentId: string, sessi
     .select('status markedAt locationVerification')
     .lean();
   return sessionOutput(session, record || undefined);
-}
-
-export async function registerStudentDevice(input: {
-  enrollmentNo: string;
-  deviceId: string;
-  publicKey: string;
-  registeredBy: string;
-}) {
-  validateStudentDevicePublicKey(input.publicKey);
-  const student = await Student.findOne({
-    enrollmentNo: input.enrollmentNo.trim().toUpperCase(),
-    isActive: true,
-  }).select('_id');
-  if (!student) {
-    throw new StudentPortalError('Active student was not found.', 404, 'STUDENT_NOT_FOUND');
-  }
-  const existing = await StudentDevice.findOne({
-    studentId: student._id,
-    isActive: true,
-  }).select('_id');
-  if (existing) {
-    throw new StudentPortalError(
-      'This student already has a registered device. Reset it before registering a replacement.',
-      409,
-      'DEVICE_ALREADY_REGISTERED'
-    );
-  }
-  try {
-    const device = await StudentDevice.create({
-      studentId: student._id,
-      deviceId: input.deviceId,
-      publicKey: input.publicKey,
-      isActive: true,
-      registeredBy: new Types.ObjectId(input.registeredBy),
-    });
-    return { studentId: String(student._id), deviceId: device.deviceId };
-  } catch (error) {
-    if (
-      typeof error === 'object' &&
-      error !== null &&
-      'code' in error &&
-      error.code === 11000
-    ) {
-      throw new StudentPortalError(
-        'This device is already registered to another student.',
-        409,
-        'DEVICE_ALREADY_REGISTERED'
-      );
-    }
-    throw error;
-  }
-}
-
-export async function resetStudentDevice(enrollmentNo: string) {
-  const student = await Student.findOne({
-    enrollmentNo: enrollmentNo.trim().toUpperCase(),
-    isActive: true,
-  }).select('_id');
-  if (!student) {
-    throw new StudentPortalError('Active student was not found.', 404, 'STUDENT_NOT_FOUND');
-  }
-  const device = await StudentDevice.findOneAndUpdate(
-    { studentId: student._id, isActive: true },
-    { $set: { isActive: false, replacedAt: new Date() } },
-    { new: true }
-  ).select('deviceId');
-  if (!device) {
-    throw new StudentPortalError('This student has no registered device.', 404, 'DEVICE_NOT_FOUND');
-  }
-  return { studentId: String(student._id), deviceId: device.deviceId };
 }

@@ -6,8 +6,10 @@ import {
   getStudentAttendanceSessionDetailHandler,
   getStudentAttendanceSummaryHandler,
   getStudentProfileHandler,
-  registerStudentDeviceHandler,
-  resetStudentDeviceHandler,
+  getAdminStudentHandler,
+  listAdminStudentsHandler,
+  registerStudentFromDeviceHandler,
+  revokeStudentPortalRegistrationHandler,
   studentLoginHandler,
   studentLogoutHandler,
 } from '../controllers/studentPortalController';
@@ -43,7 +45,36 @@ router.post(
   loginLimiter,
   asyncHandler(studentLoginHandler)
 );
+router.post(
+  '/register',
+  requireDatabase,
+  requireChromeStudentBrowser,
+  loginLimiter,
+  asyncHandler(registerStudentFromDeviceHandler)
+);
 router.post('/logout', requireChromeStudentBrowser, asyncHandler(studentLogoutHandler));
+
+router.get(
+  '/admin/students',
+  requireDatabase,
+  requireAuth,
+  requireRole('SUPER_ADMIN'),
+  asyncHandler(listAdminStudentsHandler)
+);
+router.get(
+  '/admin/students/:studentId',
+  requireDatabase,
+  requireAuth,
+  requireRole('SUPER_ADMIN'),
+  asyncHandler(getAdminStudentHandler)
+);
+router.delete(
+  '/admin/students/:studentId/registration',
+  requireDatabase,
+  requireAuth,
+  requireRole('SUPER_ADMIN'),
+  asyncHandler(revokeStudentPortalRegistrationHandler)
+);
 
 router.get(
   '/me',
@@ -72,21 +103,6 @@ router.get(
   requireChromeStudentBrowser,
   requireStudentAuth,
   asyncHandler(getStudentAttendanceSessionDetailHandler)
-);
-
-router.post(
-  '/devices',
-  requireDatabase,
-  requireAuth,
-  requireRole('SUPER_ADMIN'),
-  asyncHandler(registerStudentDeviceHandler)
-);
-router.post(
-  '/devices/reset',
-  requireDatabase,
-  requireAuth,
-  requireRole('SUPER_ADMIN'),
-  asyncHandler(resetStudentDeviceHandler)
 );
 
 export default router;

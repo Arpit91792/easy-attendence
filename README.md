@@ -117,9 +117,12 @@ npm run build
 - Student Portal is available at
   `https://easy-attendence-frontend.vercel.app/student`. Students authenticate
   with their enrollment number and a P-256 browser device credential. The
-  private key remains in browser IndexedDB; an administrator registers the
-  student's device ID and public key from the Admin dashboard. Device resets
-  are administrator-only and audited.
+  first login automatically binds that browser to the existing student record;
+  the private key remains in browser IndexedDB. This initial claim uses the
+  enrollment number alone and does not prove the claimant's identity, so anyone
+  who knows an unclaimed enrollment number could claim it first. An administrator
+  can revoke the binding from the Students page; revocation is audited and
+  preserves class enrollments and attendance history.
 - The student dashboard derives totals from completed `ENDED` and `EXPIRED`
   class sessions, uses each session's enrollment snapshot, and counts missing
   Present records as Absent. Active sessions, non-class events, and sessions
@@ -132,7 +135,6 @@ npm run build
 
 - Forgot-password email delivery and account invitations/activation workflow.
 - Automated role/auth integration tests.
-- Bulk student imports and broader administrative management workflows.
 - BLE payload challenge/response hardening. Broadcast payloads and
   client-reported RSSI are not proof of physical presence and must not be used
   as a production security boundary.
@@ -145,14 +147,15 @@ it is not the student's Student Portal login credential.
 1. Deploy the backend and frontend with the existing MongoDB, JWT, Vercel, and
    Render configuration described above. MongoDB startup creates the student
    login-challenge TTL index and attendance-history indexes.
-2. Share the `/student` link. On an unregistered browser, the student enters
-   their enrollment number and prepares a device credential in Google Chrome.
-3. The student gives the administrator the displayed device ID and public key.
-   The Admin dashboard's **Student Portal** card registers the credential.
-   The student's private key must never be shared.
-4. The student signs in from that same browser profile. A replacement device
-   requires an administrator to reset the previous registration before the new
-   device can be registered.
+2. Share the `/student` link. The student enters their enrollment number in
+    Google Chrome; the first successful claim automatically creates and binds
+    the device credential. The student should avoid Incognito/private browsing
+    and never clear the browser's site data because the private key is stored
+    locally in IndexedDB.
+3. Later logins must use the same Chrome profile and device. An administrator
+    can find the student on the Admin **Students** page and revoke an active
+    registration. This permits a new first claim; the revoked device cannot log
+    in, and existing student records and attendance remain unchanged.
 - Native student BLE scanner apps for platforms that do not support browser BLE,
   if device-level verification is required there, and a background-capable
   Android broadcaster service.

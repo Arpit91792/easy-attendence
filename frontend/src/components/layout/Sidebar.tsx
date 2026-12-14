@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   School,
   Users,
+  GraduationCap,
   Settings,
   ClipboardCheck,
   LogOut,
@@ -18,6 +19,7 @@ export const navItems = [
   { label: 'Dashboard', to: '/', icon: LayoutDashboard },
   { label: 'Classes', to: '/classes', icon: School },
   { label: 'Teachers', to: '/teachers', icon: Users },
+  { label: 'Students', to: '/students', icon: GraduationCap },
   { label: 'Settings', to: '/settings', icon: Settings },
 ];
 

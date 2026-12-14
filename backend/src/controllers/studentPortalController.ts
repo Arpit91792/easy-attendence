@@ -12,8 +12,10 @@ import {
   getStudentAttendanceSessionDetail,
   getStudentAttendanceSummary,
   getStudentPortalProfile,
-  registerStudentDevice,
-  resetStudentDevice,
+  getAdminStudent,
+  listAdminStudents,
+  registerStudentFromDevice,
+  revokeStudentPortalRegistration,
   StudentHistoryFilters,
   StudentPortalError,
 } from '../services/studentPortalService';
@@ -86,6 +88,32 @@ export async function studentLoginHandler(req: Request, res: Response) {
     );
     setStudentCookie(res, result.token);
     res.json({ success: true });
+  } catch (error) {
+    if (respondWithStudentPortalError(error, res)) return;
+    throw error;
+  }
+}
+
+export async function registerStudentFromDeviceHandler(req: Request, res: Response) {
+  const input = z.object({
+    challengeId: z.string().uuid(),
+    deviceId: z.string().uuid(),
+    publicKey: z.string().min(100).max(1024),
+    signature: z.string().min(80).max(256),
+  }).safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({ success: false, message: 'Invalid device registration request.' });
+    return;
+  }
+  try {
+    const result = await registerStudentFromDevice(
+      input.data.challengeId,
+      input.data.deviceId,
+      input.data.publicKey,
+      input.data.signature
+    );
+    setStudentCookie(res, result.token);
+    res.status(201).json({ success: true });
   } catch (error) {
     if (respondWithStudentPortalError(error, res)) return;
     throw error;
@@ -205,53 +233,55 @@ export async function getStudentAttendanceSessionDetailHandler(
   }
 }
 
-export async function registerStudentDeviceHandler(req: AuthenticatedRequest, res: Response) {
+export async function listAdminStudentsHandler(req: AuthenticatedRequest, res: Response) {
   const input = z.object({
-    enrollmentNo: z.string().trim().min(1).max(120),
-    deviceId: z.string().uuid(),
-    publicKey: z.string().min(100).max(1024),
-  }).safeParse(req.body);
-  if (!input.success || !req.auth) {
-    res.status(400).json({ success: false, message: 'Provide a valid enrollment and device credential.' });
+    search: z.string().trim().max(120).optional(),
+  }).strict().safeParse(req.query);
+  if (!input.success) {
+    res.status(400).json({ success: false, message: 'Invalid student search.' });
     return;
   }
-  try {
-    const device = await registerStudentDevice({
-      ...input.data,
-      registeredBy: req.auth.userId,
-    });
-    await AuditLog.create({
-      actorId: new Types.ObjectId(req.auth.userId),
-      action: 'STUDENT_DEVICE_REGISTERED',
-      entityType: 'STUDENT_DEVICE',
-      entityId: device.studentId,
-      details: { deviceId: device.deviceId },
-    });
-    res.status(201).json({ success: true, device });
-  } catch (error) {
-    if (respondWithStudentPortalError(error, res)) return;
-    throw error;
-  }
+  const students = await listAdminStudents(input.data.search);
+  res.json({ success: true, students });
 }
 
-export async function resetStudentDeviceHandler(req: AuthenticatedRequest, res: Response) {
+export async function getAdminStudentHandler(req: AuthenticatedRequest, res: Response) {
+  const studentId = parseRouteParam(req, res, 'studentId', z.string().regex(/^[a-f\d]{24}$/i), 'Invalid student.');
+  if (!studentId) return;
+  const student = await getAdminStudent(studentId);
+  if (!student) {
+    res.status(404).json({ success: false, message: 'Student was not found.' });
+    return;
+  }
+  res.json({ success: true, student });
+}
+
+export async function revokeStudentPortalRegistrationHandler(
+  req: AuthenticatedRequest,
+  res: Response
+) {
+  if (!req.auth) {
+    res.status(401).json({ success: false, message: 'Administrator authentication required.' });
+    return;
+  }
+  const studentId = parseRouteParam(req, res, 'studentId', z.string().regex(/^[a-f\d]{24}$/i), 'Invalid student.');
+  if (!studentId) return;
   const input = z.object({
-    enrollmentNo: z.string().trim().min(1).max(120),
-    reason: z.string().trim().min(1).max(500),
-  }).safeParse(req.body);
-  if (!input.success || !req.auth) {
-    res.status(400).json({ success: false, message: 'Provide an enrollment number and reset reason.' });
+    reason: z.string().trim().max(500).optional(),
+  }).strict().safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({ success: false, message: 'Invalid device revocation request.' });
     return;
   }
   try {
-    const device = await resetStudentDevice(input.data.enrollmentNo);
+    const registration = await revokeStudentPortalRegistration(studentId, req.auth.userId);
     await AuditLog.create({
       actorId: new Types.ObjectId(req.auth.userId),
       action: 'STUDENT_DEVICE_RESET',
       entityType: 'STUDENT_DEVICE',
-      entityId: device.studentId,
-      reason: input.data.reason,
-      details: { deviceId: device.deviceId },
+      entityId: registration.studentId,
+      reason: input.data.reason || 'Student portal registration deleted by administrator.',
+      details: { deviceId: registration.deviceId },
     });
     res.json({ success: true });
   } catch (error) {

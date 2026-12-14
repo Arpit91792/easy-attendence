@@ -25,7 +25,6 @@ import { getSocketUrl } from '@/lib/socket';
 import {
   getStudentDeviceCredential,
   loginStudent,
-  StudentDeviceCredential,
 } from '@/lib/studentDeviceCredential';
 import { isGoogleChromeBrowser } from '@/lib/browserSupport';
 
@@ -159,14 +158,11 @@ export function StudentPortalPage() {
   const [filters, setFilters] = useState<HistoryFilters>(EMPTY_FILTERS);
   const [page, setPage] = useState(1);
   const [enrollmentNo, setEnrollmentNo] = useState('');
-  const [credential, setCredential] = useState<StudentDeviceCredential | null>(null);
-  const [newCredential, setNewCredential] = useState(false);
   const [detail, setDetail] = useState<AttendanceHistoryItem | null>(null);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loggingIn, setLoggingIn] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
 
   const queryFilters = useMemo(() => ({
     ...filters,
@@ -259,44 +255,14 @@ export function StudentPortalPage() {
   const handleLogin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError('');
-    setNotice('');
     setLoggingIn(true);
     try {
-      const result = await getStudentDeviceCredential();
-      setCredential(result.credential);
-      if (result.isNew) {
-        setNewCredential(true);
-        setNotice('This device credential is ready. Share the device ID and public key with your administrator to register it before signing in.');
-        return;
-      }
-      await loginStudent(enrollmentNo, result.credential);
-      setNewCredential(false);
+      const credential = await getStudentDeviceCredential();
+      await loginStudent(enrollmentNo, credential);
       setAuthenticated(true);
       setLoading(true);
     } catch (loginError) {
-      if (
-        axios.isAxiosError<{ code?: string }>(loginError) &&
-        loginError.response?.data?.code === 'STUDENT_DEVICE_NOT_REGISTERED'
-      ) {
-        setNewCredential(true);
-      }
       setError(getErrorMessage(loginError, 'Unable to verify this registered device.'));
-    } finally {
-      setLoggingIn(false);
-    }
-  };
-
-  const prepareReplacementCredential = async () => {
-    setError('');
-    setNotice('');
-    setLoggingIn(true);
-    try {
-      const result = await getStudentDeviceCredential(true);
-      setCredential(result.credential);
-      setNewCredential(true);
-      setNotice('A replacement device credential is ready. Register it with an administrator.');
-    } catch (credentialError) {
-      setError(getErrorMessage(credentialError, 'Unable to prepare a device credential.'));
     } finally {
       setLoggingIn(false);
     }
@@ -311,7 +277,6 @@ export function StudentPortalPage() {
       setSummary(null);
       setSessions([]);
       setDetail(null);
-      setNotice('');
     } catch (logoutError) {
       setError(getErrorMessage(logoutError, 'Unable to sign out. Please try again.'));
     }
@@ -320,18 +285,6 @@ export function StudentPortalPage() {
   const updateFilter = (key: keyof HistoryFilters, value: string) => {
     setFilters((current) => ({ ...current, [key]: value }));
     setPage(1);
-  };
-
-  const copyRegistration = async () => {
-    if (!credential) return;
-    try {
-      await navigator.clipboard.writeText(
-        `Enrollment number: ${enrollmentNo.trim()}\nDevice ID: ${credential.deviceId}\nPublic key: ${credential.publicKey}`
-      );
-      setNotice('Device registration details copied. Send them to your administrator.');
-    } catch {
-      setError('Clipboard access is unavailable. Select and copy the registration details below.');
-    }
   };
 
   const showSessionDetail = async (sessionId: string) => {
@@ -398,7 +351,9 @@ export function StudentPortalPage() {
               <GraduationCap className="h-6 w-6" />
             </div>
             <CardTitle className="mt-3 text-xl">SmartAttend Student Portal</CardTitle>
-            <CardDescription>Sign in with your enrollment number on your registered device.</CardDescription>
+            <CardDescription>
+              Enter your enrollment number to continue on your registered device.
+            </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             {loading ? (
@@ -416,48 +371,14 @@ export function StudentPortalPage() {
                 </label>
                 <Button type="submit" className="w-full" disabled={loggingIn}>
                   <KeyRound className="h-4 w-4" />
-                  {loggingIn ? 'Verifying device…' : 'Sign in with registered device'}
+                  {loggingIn ? 'Verifying device…' : 'Continue'}
                 </Button>
               </form>
             )}
 
-            {newCredential && credential && (
-              <div className="space-y-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
-                <h2 className="text-sm font-semibold">Device registration required</h2>
-                <p className="text-xs text-muted-foreground">
-                  This browser has created a private credential that stays in its local secure browser storage. Ask an administrator to register the following public details. Do not share the private key.
-                </p>
-                <label className="block space-y-1 text-xs font-medium">
-                  Device ID
-                  <Input readOnly value={credential.deviceId} className="font-mono text-xs" />
-                </label>
-                <label className="block space-y-1 text-xs font-medium">
-                  Public key
-                  <textarea
-                    readOnly
-                    value={credential.publicKey}
-                    className="min-h-24 w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-[10px]"
-                  />
-                </label>
-                <Button type="button" variant="outline" size="sm" onClick={() => void copyRegistration()}>
-                  Copy registration details
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={loggingIn}
-                  onClick={() => void prepareReplacementCredential()}
-                >
-                  Generate a replacement device credential
-                </Button>
-              </div>
-            )}
-
-            {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
             {error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
             <p className="text-center text-xs text-muted-foreground">
-              A newly prepared device must be registered by an administrator before it can sign in.
+              Use the normal Google Chrome window, not Incognito. Your device key is stored in this browser.
             </p>
           </CardContent>
         </Card>

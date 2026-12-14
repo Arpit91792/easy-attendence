@@ -55,33 +55,24 @@ function encodeBase64Url(value: ArrayBuffer) {
   return encodeBase64(value).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
-export async function getStudentDeviceCredential(replace = false) {
-  const existing = replace ? null : await readCredential();
-  if (existing) return { credential: existing, isNew: false };
+export async function getStudentDeviceCredential() {
+  const existing = await readCredential();
+  if (existing) return existing;
 
   const generated = await crypto.subtle.generateKey(
     { name: 'ECDSA', namedCurve: 'P-256' },
-    true,
+    false,
     ['sign', 'verify']
   );
   const publicKey = encodeBase64(await crypto.subtle.exportKey('spki', generated.publicKey));
-  const privateKeyData = await crypto.subtle.exportKey('pkcs8', generated.privateKey);
-  const privateKey = await crypto.subtle.importKey(
-    'pkcs8',
-    privateKeyData,
-    { name: 'ECDSA', namedCurve: 'P-256' },
-    false,
-    ['sign']
-  );
-  new Uint8Array(privateKeyData).fill(0);
 
   const credential = {
     deviceId: crypto.randomUUID(),
     publicKey,
-    privateKey,
+    privateKey: generated.privateKey,
   };
   await saveCredential(credential);
-  return { credential, isNew: true };
+  return credential;
 }
 
 export async function signStudentLoginChallenge(credential: StudentDeviceCredential, challenge: string) {
@@ -97,14 +88,24 @@ export async function loginStudent(enrollmentNo: string, credential: StudentDevi
   const challengeResponse = await api.post<{
     challengeId: string;
     challenge: string;
+    mode: 'LOGIN' | 'REGISTER';
   }>('/student-portal/login/challenge', {
     enrollmentNo,
     deviceId: credential.deviceId,
   });
   const signature = await signStudentLoginChallenge(credential, challengeResponse.data.challenge);
-  await api.post('/student-portal/login', {
+  if (challengeResponse.data.mode === 'LOGIN') {
+    await api.post('/student-portal/login', {
+      challengeId: challengeResponse.data.challengeId,
+      deviceId: credential.deviceId,
+      signature,
+    });
+    return;
+  }
+  await api.post('/student-portal/register', {
     challengeId: challengeResponse.data.challengeId,
     deviceId: credential.deviceId,
+    publicKey: credential.publicKey,
     signature,
   });
 }

@@ -5,6 +5,7 @@ export interface StudentPortalLoginChallengeFields {
   challenge: string;
   studentId: Types.ObjectId;
   deviceId: string;
+  mode: 'LOGIN' | 'REGISTER';
   expiresAt: Date;
 }
 
@@ -14,6 +15,7 @@ const studentPortalLoginChallengeSchema = new Schema<StudentPortalLoginChallenge
     challenge: { type: String, required: true },
     studentId: { type: Schema.Types.ObjectId, ref: 'Student', required: true },
     deviceId: { type: String, required: true },
+    mode: { type: String, enum: ['LOGIN', 'REGISTER'], required: true, default: 'LOGIN' },
     expiresAt: { type: Date, required: true },
   },
   { timestamps: true }
