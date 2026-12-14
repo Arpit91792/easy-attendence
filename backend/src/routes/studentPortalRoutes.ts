@@ -9,6 +9,7 @@ import {
   getAdminStudentHandler,
   listAdminStudentsHandler,
   markStudentAttendanceWithCodeHandler,
+  markStudentAttendanceFromGeofenceHandler,
   registerStudentFromDeviceHandler,
   revokeStudentPortalRegistrationHandler,
   studentLoginHandler,
@@ -37,6 +38,14 @@ const attendanceCodeLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, message: 'Too many attendance code attempts. Try again later.' },
+});
+const geofenceAttendanceLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  keyGenerator: (req) => `student:${req.student?.studentId ?? 'unknown'}`,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many automatic attendance checks. Try again later.' },
 });
 
 router.use(requireTrustedOrigin);
@@ -100,6 +109,14 @@ router.post(
   requireStudentAuth,
   attendanceCodeLimiter,
   asyncHandler(markStudentAttendanceWithCodeHandler)
+);
+router.post(
+  '/attendance/auto',
+  requireDatabase,
+  requireChromeStudentBrowser,
+  requireStudentAuth,
+  geofenceAttendanceLimiter,
+  asyncHandler(markStudentAttendanceFromGeofenceHandler)
 );
 router.get(
   '/summary',

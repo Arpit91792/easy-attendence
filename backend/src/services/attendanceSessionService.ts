@@ -14,6 +14,7 @@ import { classifyAttendanceConflict } from './attendanceConflict';
 import { hashAttendanceDeviceId } from './attendanceDeviceIdentity';
 import {
   calculateDistanceMeters,
+  isLocationWithinGeofence,
   StudentLocationInput,
   validateLocationInput,
 } from './geofencingService';
@@ -1312,6 +1313,105 @@ export async function markPresentWithAttendanceCode(input: {
     location: input.location,
   });
   return { ...record, sessionId: session.sessionId };
+}
+
+export async function markPresentFromGeofence(input: {
+  studentId: string;
+  deviceId: string;
+  location: StudentLocationInput;
+}) {
+  const studentId = new Types.ObjectId(input.studentId);
+  const student = await Student.findOne({ _id: studentId, isActive: true })
+    .select('name enrollmentNo')
+    .lean();
+  if (!student) {
+    throw new AttendanceWorkflowError('Student account is unavailable.', 401, 'STUDENT_UNAVAILABLE');
+  }
+  const activeSessions = await AttendanceSession.find({
+    status: 'ACTIVE',
+    expiresAt: { $gt: new Date() },
+    enrolledStudentIds: studentId,
+  })
+    .select('sessionId classId startedAt +publicToken')
+    .populate<{
+      classId: Pick<AcademicClassFields, 'kind' | 'isActive' | 'geofencing'> & {
+        _id: Types.ObjectId;
+      } | null;
+    }>('classId', 'kind isActive geofencing')
+    .sort({ startedAt: -1 })
+    .lean();
+  const candidates = activeSessions.filter((session) => {
+    const classRecord = session.classId;
+    const geofencing = classRecord?.geofencing;
+    return Boolean(
+      classRecord?.isActive &&
+      classRecord.kind === 'CLASS' &&
+      geofencing?.enabled &&
+      typeof geofencing.latitude === 'number' &&
+      typeof geofencing.longitude === 'number' &&
+      typeof geofencing.radius === 'number' &&
+      isLocationWithinGeofence(input.location, geofencing)
+    );
+  });
+  if (candidates.length === 0) return [];
+
+  const validationFailure = validateLocationInput(
+    input.location,
+    env.GPS_LOCATION_MAX_AGE_MS,
+    env.MAX_GPS_ACCURACY_METERS
+  );
+  if (validationFailure) {
+    await AuditLog.create({
+      actorId: studentId,
+      action: 'LOCATION_VERIFICATION_FAILED',
+      entityType: 'AttendanceSession',
+      entityId: candidates[0].sessionId,
+      reason: validationFailure,
+      details: { accuracyInMeters: input.location.accuracy },
+    });
+    const messages: Record<string, string> = {
+      INVALID_LOCATION: 'The submitted GPS coordinates are invalid.',
+      INVALID_LOCATION_ACCURACY: 'The reported GPS accuracy is invalid.',
+      INVALID_LOCATION_TIMESTAMP: 'The GPS location timestamp is invalid.',
+      STALE_LOCATION: 'Your GPS location is stale. Please retry location access.',
+      POOR_GPS_ACCURACY: 'Your GPS accuracy is insufficient. Please move to an open area and retry.',
+    };
+    throw new AttendanceWorkflowError(
+      messages[validationFailure],
+      400,
+      validationFailure
+    );
+  }
+
+  const existingRecords = await AttendanceRecord.find({
+    sessionId: { $in: candidates.map((session) => session.sessionId) },
+    studentId,
+  }).select('sessionId').lean();
+  const alreadyMarked = new Set(existingRecords.map((record) => record.sessionId));
+  const records = [];
+  for (const session of candidates) {
+    if (alreadyMarked.has(session.sessionId)) continue;
+    try {
+      const record = await markPresentWithLink({
+        sessionId: session.sessionId,
+        publicToken: session.publicToken,
+        checkinProof: createQrCheckinProof(session.sessionId),
+        enrollmentNo: student.enrollmentNo,
+        deviceId: input.deviceId,
+        location: input.location,
+      });
+      records.push({ ...record, sessionId: session.sessionId });
+    } catch (error) {
+      if (
+        error instanceof AttendanceWorkflowError &&
+        error.code === 'STUDENT_ALREADY_MARKED'
+      ) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  return records;
 }
 
 async function closeSession(sessionId: string, teacherId?: string, expired = false) {

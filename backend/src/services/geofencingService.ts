@@ -5,6 +5,12 @@ export interface StudentLocationInput {
   timestamp: number;
 }
 
+export interface GeofenceBoundary {
+  latitude: number;
+  longitude: number;
+  radius: number;
+}
+
 export function calculateDistanceMeters(
   latitude1: number,
   longitude1: number,
@@ -21,6 +27,18 @@ export function calculateDistanceMeters(
     Math.sin(dLat / 2) ** 2 +
     Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
   return 2 * earthRadius * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function isLocationWithinGeofence(
+  location: Pick<StudentLocationInput, 'latitude' | 'longitude'>,
+  geofence: GeofenceBoundary
+) {
+  return calculateDistanceMeters(
+    geofence.latitude,
+    geofence.longitude,
+    location.latitude,
+    location.longitude
+  ) <= geofence.radius;
 }
 
 export function validateLocationInput(location: StudentLocationInput, maxAgeMs: number, maxAccuracy: number): string | null {

@@ -9,6 +9,7 @@ import { AuditLog } from '../models/AuditLog';
 import {
   AttendanceWorkflowError,
   markPresentWithAttendanceCode,
+  markPresentFromGeofence,
 } from '../services/attendanceSessionService';
 import {
   authenticateStudentDevice,
@@ -180,6 +181,56 @@ export async function markStudentAttendanceWithCodeHandler(
     });
     io?.emit('student:attendance:updated');
     res.status(201).json({ success: true, record });
+  } catch (error) {
+    if (error instanceof AttendanceWorkflowError) {
+      res.status(error.statusCode).json({
+        success: false,
+        code: error.code,
+        message: error.message,
+        ...error.details,
+      });
+      return;
+    }
+    throw error;
+  }
+}
+
+export async function markStudentAttendanceFromGeofenceHandler(
+  req: AuthenticatedStudentRequest,
+  res: Response
+) {
+  const identity = req.student;
+  if (!identity) {
+    res.status(401).json({ success: false, message: 'Student authentication required.' });
+    return;
+  }
+  const input = z.object({
+    location: z.object({
+      latitude: z.number().finite().min(-90).max(90),
+      longitude: z.number().finite().min(-180).max(180),
+      accuracy: z.number().finite().min(0).max(10_000),
+      timestamp: z.number().finite().positive(),
+    }).strict(),
+  }).strict().safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({ success: false, message: 'Provide valid GPS location data.' });
+    return;
+  }
+  try {
+    const records = await markPresentFromGeofence({
+      studentId: identity.studentId,
+      deviceId: identity.deviceId,
+      location: input.data.location,
+    });
+    const io = req.app.get('io') as SocketIOServer | undefined;
+    for (const record of records) {
+      io?.to(`session:${record.sessionId}:teachers`).emit('attendance:update', record);
+      io?.to(`session:${record.sessionId}:participants`).emit('attendance:count', {
+        present: record.presentCount,
+      });
+    }
+    if (records.length > 0) io?.emit('student:attendance:updated');
+    res.status(records.length > 0 ? 201 : 200).json({ success: true, records });
   } catch (error) {
     if (error instanceof AttendanceWorkflowError) {
       res.status(error.statusCode).json({

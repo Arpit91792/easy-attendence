@@ -3,7 +3,11 @@ import { generateKeyPairSync, sign } from 'crypto';
 import { test } from 'node:test';
 import { AttendanceRecord } from '../src/models/AttendanceRecord';
 import { Enrollment } from '../src/models/Enrollment';
-import { calculateDistanceMeters, validateLocationInput } from '../src/services/geofencingService';
+import {
+  calculateDistanceMeters,
+  isLocationWithinGeofence,
+  validateLocationInput,
+} from '../src/services/geofencingService';
 import { classifyAttendanceConflict } from '../src/services/attendanceConflict';
 import {
   AttendanceWorkflowError,
@@ -278,6 +282,23 @@ test('Haversine accepts points inside and exactly on a 50 metre boundary', () =>
   const boundaryLatitude = 23.2599 + (50 / 6371000) * (180 / Math.PI);
   assert.ok(calculateDistanceMeters(23.2599, 77.4126, boundaryLatitude, 77.4126) <= 50.001);
   assert.ok(calculateDistanceMeters(23.2599, 77.4126, boundaryLatitude + 0.001, 77.4126) > 50);
+});
+
+test('geofence auto check-in accepts a student inside the radius and rejects one outside', () => {
+  const geofence = { latitude: 23.2599, longitude: 77.4126, radius: 50 };
+  assert.equal(isLocationWithinGeofence(
+    { latitude: 23.2599, longitude: 77.4126 },
+    geofence
+  ), true);
+  const boundaryLatitude = geofence.latitude + (geofence.radius / 6371000) * (180 / Math.PI);
+  assert.equal(isLocationWithinGeofence(
+    { latitude: boundaryLatitude, longitude: geofence.longitude },
+    geofence
+  ), true);
+  assert.equal(isLocationWithinGeofence(
+    { latitude: boundaryLatitude + 0.001, longitude: geofence.longitude },
+    geofence
+  ), false);
 });
 
 test('GPS location rejects stale and inaccurate readings', () => {

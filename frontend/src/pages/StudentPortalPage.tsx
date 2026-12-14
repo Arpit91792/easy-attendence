@@ -171,11 +171,13 @@ export function StudentPortalPage() {
   const [attendanceCode, setAttendanceCode] = useState('');
   const [markingAttendance, setMarkingAttendance] = useState(false);
   const [attendanceNotice, setAttendanceNotice] = useState('');
+  const [automaticAttendanceStatus, setAutomaticAttendanceStatus] = useState('');
   const [detail, setDetail] = useState<AttendanceHistoryItem | null>(null);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loggingIn, setLoggingIn] = useState(false);
   const [error, setError] = useState('');
+  const automaticCheckInInFlight = useRef(false);
 
   const loadDashboard = useCallback(async (showSpinner = true) => {
     if (showSpinner) setRefreshing(true);
@@ -253,6 +255,48 @@ export function StudentPortalPage() {
     });
     return () => {
       socket.disconnect();
+    };
+  }, [authenticated, isChrome]);
+
+  useEffect(() => {
+    if (!isChrome || !authenticated) return;
+    let active = true;
+    const checkForGeofencedAttendance = async () => {
+      if (automaticCheckInInFlight.current) return;
+      automaticCheckInInFlight.current = true;
+      try {
+        const location = await getCurrentAttendanceLocation();
+        const response = await api.post<{
+          records: Array<{ sessionId: string }>;
+        }>('/student-portal/attendance/auto', { location });
+        if (!active) return;
+        if (response.data.records.length > 0) {
+          setAutomaticAttendanceStatus(
+            `Attendance automatically marked for ${response.data.records.length} active class session${response.data.records.length === 1 ? '' : 's'}.`
+          );
+          void loadDashboardRef.current(false);
+        } else {
+          setAutomaticAttendanceStatus(
+            'Location checked. No new geofenced class attendance is available right now.'
+          );
+        }
+      } catch (checkInError) {
+        if (active) {
+          setAutomaticAttendanceStatus(
+            `Automatic check-in needs your location: ${getErrorMessage(checkInError, 'Unable to verify your location.')}`
+          );
+        }
+      } finally {
+        automaticCheckInInFlight.current = false;
+      }
+    };
+    void checkForGeofencedAttendance();
+    const interval = window.setInterval(() => {
+      void checkForGeofencedAttendance();
+    }, 30_000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
     };
   }, [authenticated, isChrome]);
 
@@ -463,9 +507,23 @@ export function StudentPortalPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Mark Attendance</CardTitle>
+            <CardTitle>Automatic Geofence Attendance</CardTitle>
             <CardDescription>
-              Enter the four-digit code shown by your teacher. Chrome may ask for your location if the class requires GPS verification.
+              Keep this portal open and allow location access. For active classes with geofencing enabled, attendance is marked automatically when you are inside the allowed area.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
+              {automaticAttendanceStatus || 'Checking your location for active geofenced classes…'}
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Manual Attendance</CardTitle>
+            <CardDescription>
+              If automatic geofence attendance is unavailable, enter the four-digit code shown by your teacher.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">

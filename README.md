@@ -108,16 +108,20 @@ npm run build
   offered as suggestions; custom labels do not modify class subject assignments.
   The duration selector includes 30-second and 1-minute options. Older clients
   that omit a subject continue to use the General Attendance fallback.
-- Student check-in requires scanning a teacher-displayed QR code that changes
-  every second, using Google Chrome on desktop, Android, or identifiable Chrome
-  on iOS. Browser-brand detection is a fail-closed convenience check, not a
-  tamper-proof security boundary; the backend validates QR signatures, session
-  state, and the 10-second QR lifetime. Enrollment is checked before attendance
-  is marked. QR check-in does not verify Bluetooth or physical location.
+- QR/link check-in uses a teacher-displayed code that changes every second,
+  using Google Chrome on desktop, Android, or identifiable Chrome on iOS.
+  Browser-brand detection is a fail-closed convenience check, not a tamper-proof
+  security boundary; the backend validates QR signatures, session state, and the
+  10-second QR lifetime. Enrollment is checked before attendance is marked.
 - Teachers also receive a four-digit attendance code when starting a class
   session. An authenticated student can enter it in the Student Portal instead
   of scanning the QR code. The code only works for an active session and the
   student's enrolled class; configured GPS geofencing is still enforced.
+- Students signed in to the Student Portal on their registered Chrome device
+  can be marked automatically for active geofenced classes when their reported
+  location is inside the allowed radius. Location permission must be allowed and
+  the portal must remain open; the code and QR options remain available as
+  fallbacks. Browser-reported GPS does not prove physical presence perfectly.
 - Ending a session expires its link, marks remaining enrolled students absent,
   and updates the teacher view in real time.
 - Student Portal is available at
