@@ -6,7 +6,10 @@ import { env } from '../config/env';
 import { AuthenticatedRequest, AuthenticatedStudentRequest } from '../middleware/auth';
 import { parseRouteParam, uuidParamSchema } from '../middleware/routeParams';
 import { AuditLog } from '../models/AuditLog';
-import { AttendanceWorkflowError } from '../services/attendanceSessionService';
+import {
+  AttendanceWorkflowError,
+  markPresentWithAttendanceCode,
+} from '../services/attendanceSessionService';
 import {
   authenticateStudentDevice,
   createStudentLoginChallenge,
@@ -16,7 +19,6 @@ import {
   getStudentPortalProfile,
   getAdminStudent,
   listAdminStudents,
-  markPresentWithAttendanceCode,
   registerStudentFromDevice,
   revokeStudentPortalRegistration,
   StudentHistoryFilters,
