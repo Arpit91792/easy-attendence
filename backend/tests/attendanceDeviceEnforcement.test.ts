@@ -23,6 +23,7 @@ import {
 } from '../src/services/attendanceDeviceIdentity';
 import {
   calculateStudentAttendanceSummary,
+  isEligibleStudentPortalClass,
   validateStudentDevicePublicKey,
   verifyStudentDeviceProof,
 } from '../src/services/studentPortalService';
@@ -116,6 +117,14 @@ test('student totals safely return zero attendance for no eligible sessions', ()
     absentSessions: 0,
     attendancePercentage: 0,
   });
+});
+
+test('student portal accepts active legacy classes without a kind field', () => {
+  assert.equal(isEligibleStudentPortalClass({ isActive: true }), true);
+  assert.equal(isEligibleStudentPortalClass({ kind: 'CLASS', isActive: true }), true);
+  assert.equal(isEligibleStudentPortalClass({ kind: 'EVENT', isActive: true }), false);
+  assert.equal(isEligibleStudentPortalClass({ kind: 'CLASS', isActive: false }), false);
+  assert.equal(isEligibleStudentPortalClass(null), false);
 });
 
 test('student device proof accepts only the registered P-256 key signature', () => {

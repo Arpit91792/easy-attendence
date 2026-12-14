@@ -68,6 +68,15 @@ interface StudentPortalClass {
   section: string;
 }
 
+export function isEligibleStudentPortalClass(
+  classRecord: { kind?: string; isActive?: boolean } | null
+) {
+  return Boolean(
+    classRecord?.isActive === true &&
+    (classRecord.kind === undefined || classRecord.kind === 'CLASS')
+  );
+}
+
 function decodeBase64Url(value: string) {
   if (!/^[A-Za-z0-9_-]+$/.test(value)) {
     throw new StudentPortalError('Invalid device signature.', 401, 'INVALID_DEVICE_PROOF');
@@ -143,7 +152,7 @@ async function findStudentWithEligibleEnrollment(student: StudentDocument | null
       kind?: string;
       isActive?: boolean;
     } | null;
-    return classRecord?.kind === 'CLASS' && classRecord.isActive === true;
+    return isEligibleStudentPortalClass(classRecord);
   });
   if (!eligibleClass) {
     throw new StudentPortalError(ENROLLMENT_NOT_FOUND_MESSAGE, 404, 'ENROLLMENT_NOT_FOUND');
@@ -381,7 +390,7 @@ export async function getStudentPortalProfile(studentId: string) {
   ]);
   const classRecord = enrollments
     .map((enrollment) => enrollment.classId)
-    .find((record) => record?.kind === 'CLASS' && record.isActive);
+    .find((record) => isEligibleStudentPortalClass(record));
   return {
     id: String(student._id),
     name: student.name,
