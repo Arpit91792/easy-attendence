@@ -59,6 +59,15 @@ export interface AdminStudentRecord {
   accountStatus: 'Active' | 'Deactivated';
 }
 
+interface StudentPortalClass {
+  kind: string;
+  isActive: boolean;
+  collegeName: string;
+  branch: string;
+  semester: string;
+  section: string;
+}
+
 function decodeBase64Url(value: string) {
   if (!/^[A-Za-z0-9_-]+$/.test(value)) {
     throw new StudentPortalError('Invalid device signature.', 401, 'INVALID_DEVICE_PROOF');
@@ -359,27 +368,27 @@ export async function getStudentPortalProfile(studentId: string) {
   }
   const [device, enrollments] = await Promise.all([
     StudentDevice.findOne({ studentId, isActive: true })
-    .select('deviceId createdAt')
+      .select('deviceId createdAt')
       .lean(),
     Enrollment.find({ studentId, isActive: true })
       .select('classId')
-      .populate('classId', 'kind isActive collegeName')
+      .sort({ enrolledAt: 1 })
+      .populate<{ classId: StudentPortalClass | null }>(
+        'classId',
+        'kind isActive collegeName branch semester section'
+      )
       .lean(),
   ]);
   const classRecord = enrollments
-    .map((enrollment) => enrollment.classId as unknown as {
-      kind?: string;
-      isActive?: boolean;
-      collegeName?: string;
-    } | null)
+    .map((enrollment) => enrollment.classId)
     .find((record) => record?.kind === 'CLASS' && record.isActive);
   return {
     id: String(student._id),
     name: student.name,
     enrollmentNo: student.enrollmentNo,
-    branch: student.branch,
-    semester: student.semester,
-    section: student.section,
+    branch: classRecord?.branch ?? student.branch,
+    semester: classRecord?.semester ?? student.semester,
+    section: classRecord?.section ?? student.section,
     academicYear: student.academicYear,
     collegeName: classRecord?.collegeName || '',
     accountStatus: 'Active',
@@ -450,9 +459,9 @@ export async function listAdminStudents(search?: string): Promise<AdminStudentRe
       id: String(student._id),
       name: student.name,
       enrollmentNo: student.enrollmentNo,
-      branch: student.branch,
-      semester: student.semester,
-      section: student.section,
+      branch: classRecord?.branch ?? student.branch,
+      semester: classRecord?.semester ?? student.semester,
+      section: classRecord?.section ?? student.section,
       collegeName: classRecord?.collegeName || '',
       deviceId: device?.deviceId,
       registrationDate: device?.createdAt,
@@ -476,13 +485,12 @@ export async function getAdminStudent(studentId: string): Promise<AdminStudentRe
   const enrollment = await Enrollment.findOne({ studentId: student._id, isActive: true })
     .select('classId')
     .sort({ enrolledAt: 1 })
-    .populate('classId', 'kind isActive collegeName')
+    .populate<{ classId: StudentPortalClass | null }>(
+      'classId',
+      'kind isActive collegeName branch semester section'
+    )
     .lean();
-  const classRecord = enrollment?.classId as unknown as {
-    kind?: string;
-    isActive?: boolean;
-    collegeName?: string;
-  } | null;
+  const classRecord = enrollment?.classId;
   if (!classRecord || classRecord.kind !== 'CLASS' || !classRecord.isActive) return null;
   const device = await StudentDevice.findOne({ studentId: student._id })
     .select('deviceId isActive createdAt lastLoginAt revokedAt replacedAt')
@@ -492,9 +500,9 @@ export async function getAdminStudent(studentId: string): Promise<AdminStudentRe
     id: String(student._id),
     name: student.name,
     enrollmentNo: student.enrollmentNo,
-    branch: student.branch,
-    semester: student.semester,
-    section: student.section,
+    branch: classRecord.branch ?? student.branch,
+    semester: classRecord.semester ?? student.semester,
+    section: classRecord.section ?? student.section,
     collegeName: classRecord.collegeName || '',
     deviceId: device?.deviceId,
     registrationDate: device?.createdAt,

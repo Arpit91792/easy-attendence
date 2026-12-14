@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { Types } from 'mongoose';
+import type { Server as SocketIOServer } from 'socket.io';
 import { z } from 'zod';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { AcademicClass } from '../models/AcademicClass';
@@ -371,6 +372,14 @@ export async function updateClassHandler(req: AuthenticatedRequest, res: Respons
     if (!updated) {
       res.status(404).json({ success: false, message: 'Class not found or not assigned to this teacher.' });
       return;
+    }
+    if (
+      input.data.branch !== undefined ||
+      input.data.semester !== undefined ||
+      input.data.section !== undefined
+    ) {
+      const io = req.app.get('io') as SocketIOServer | undefined;
+      io?.emit('student:profile:updated');
     }
     res.json({ success: true, class: updated });
   } catch (error) {

@@ -210,6 +210,9 @@ export function StudentPortalPage() {
     socket.on('student:attendance:updated', () => {
       void loadDashboardRef.current(false);
     });
+    socket.on('student:profile:updated', () => {
+      void loadDashboardRef.current(false);
+    });
     socket.on('connect_error', () => {
       setError('Live updates are unavailable. Use Refresh to check attendance.');
     });
