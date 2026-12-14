@@ -112,6 +112,10 @@ npm run build
   tamper-proof security boundary; the backend validates QR signatures, session
   state, and the 10-second QR lifetime. Enrollment is checked before attendance
   is marked. QR check-in does not verify Bluetooth or physical location.
+- Teachers also receive a four-digit attendance code when starting a class
+  session. An authenticated student can enter it in the Student Portal instead
+  of scanning the QR code. The code only works for an active session and the
+  student's enrolled class; configured GPS geofencing is still enforced.
 - Ending a session expires its link, marks remaining enrolled students absent,
   and updates the teacher view in real time.
 - Student Portal is available at

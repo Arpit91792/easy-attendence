@@ -7,6 +7,7 @@ export interface AttendanceSessionFields {
   sessionId: string;
   publicToken: string;
   publicTokenHash: string;
+  attendanceCode?: string;
   blePayload: string;
   classId: Types.ObjectId;
   subjectId: Types.ObjectId;
@@ -29,6 +30,7 @@ const attendanceSessionSchema = new Schema<AttendanceSessionFields>(
     sessionId: { type: String, required: true, unique: true, immutable: true },
     publicToken: { type: String, required: true, select: false },
     publicTokenHash: { type: String, required: true, select: false },
+    attendanceCode: { type: String, match: /^\d{4}$/, select: false },
     blePayload: { type: String, required: true, select: false },
     classId: { type: Schema.Types.ObjectId, ref: 'AcademicClass', required: true },
     subjectId: { type: Schema.Types.ObjectId, ref: 'Subject', required: true },
@@ -58,6 +60,13 @@ attendanceSessionSchema.index({ enrolledStudentIds: 1, status: 1, startedAt: -1 
 attendanceSessionSchema.index({ classId: 1, status: 1, startedAt: -1 });
 attendanceSessionSchema.index({ teacherId: 1, startedAt: -1 });
 attendanceSessionSchema.index({ status: 1, expiresAt: 1 });
+attendanceSessionSchema.index(
+  { attendanceCode: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { status: 'ACTIVE', attendanceCode: { $type: 'string' } },
+  }
+);
 
 export const AttendanceSession =
   (models.AttendanceSession as Model<AttendanceSessionFields> | undefined) ||

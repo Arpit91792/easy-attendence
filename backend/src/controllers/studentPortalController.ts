@@ -1,10 +1,12 @@
 import { Request, Response } from 'express';
+import type { Server as SocketIOServer } from 'socket.io';
 import { Types } from 'mongoose';
 import { z } from 'zod';
 import { env } from '../config/env';
 import { AuthenticatedRequest, AuthenticatedStudentRequest } from '../middleware/auth';
 import { parseRouteParam, uuidParamSchema } from '../middleware/routeParams';
 import { AuditLog } from '../models/AuditLog';
+import { AttendanceWorkflowError } from '../services/attendanceSessionService';
 import {
   authenticateStudentDevice,
   createStudentLoginChallenge,
@@ -14,6 +16,7 @@ import {
   getStudentPortalProfile,
   getAdminStudent,
   listAdminStudents,
+  markPresentWithAttendanceCode,
   registerStudentFromDevice,
   revokeStudentPortalRegistration,
   StudentHistoryFilters,
@@ -135,6 +138,56 @@ export async function getStudentProfileHandler(req: AuthenticatedStudentRequest,
     res.json({ success: true, student: await getStudentPortalProfile(studentId) });
   } catch (error) {
     if (respondWithStudentPortalError(error, res)) return;
+    throw error;
+  }
+}
+
+export async function markStudentAttendanceWithCodeHandler(
+  req: AuthenticatedStudentRequest,
+  res: Response
+) {
+  const identity = req.student;
+  if (!identity) {
+    res.status(401).json({ success: false, message: 'Student authentication required.' });
+    return;
+  }
+  const input = z.object({
+    code: z.string().regex(/^\d{4}$/),
+    location: z.object({
+      latitude: z.number(),
+      longitude: z.number(),
+      accuracy: z.number(),
+      timestamp: z.number(),
+    }).optional(),
+  }).strict().safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({ success: false, message: 'Enter the four-digit attendance code.' });
+    return;
+  }
+  try {
+    const record = await markPresentWithAttendanceCode({
+      attendanceCode: input.data.code,
+      studentId: identity.studentId,
+      deviceId: identity.deviceId,
+      location: input.data.location,
+    });
+    const io = req.app.get('io') as SocketIOServer | undefined;
+    io?.to(`session:${record.sessionId}:teachers`).emit('attendance:update', record);
+    io?.to(`session:${record.sessionId}:participants`).emit('attendance:count', {
+      present: record.presentCount,
+    });
+    io?.emit('student:attendance:updated');
+    res.status(201).json({ success: true, record });
+  } catch (error) {
+    if (error instanceof AttendanceWorkflowError) {
+      res.status(error.statusCode).json({
+        success: false,
+        code: error.code,
+        message: error.message,
+        ...error.details,
+      });
+      return;
+    }
     throw error;
   }
 }

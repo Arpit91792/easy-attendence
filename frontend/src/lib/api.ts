@@ -20,7 +20,7 @@ api.interceptors.response.use(
     const url = request?.url ?? '';
     const isAuthEndpoint = /\/auth\/(login|logout|refresh)$/.test(url);
     const isStudentPortalEndpoint =
-      /\/student-portal\/(?:login(?:\/challenge)?|logout|me|summary|history(?:\/|$))/.test(url);
+      /\/student-portal\/(?:login(?:\/challenge)?|logout|me|summary|history(?:\/|$)|attendance\/code)$/.test(url);
 
     if (
       error.response?.status !== 401 ||

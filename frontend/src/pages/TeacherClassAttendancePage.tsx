@@ -62,6 +62,7 @@ interface ActiveSession {
 
 interface LiveSession {
   sessionId: string;
+  attendanceCode?: string;
   attendanceUrl: string;
   startedAt: string;
   expiresAt: string;
@@ -531,6 +532,12 @@ export function TeacherClassAttendancePage() {
             {activeSession && (
               <>
                 <span>Session: {session.sessionId.slice(0, 8)}</span>
+                {session.attendanceCode && (
+                  <span className="inline-flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 py-1.5 font-medium text-primary">
+                    Student Portal code:
+                    <span className="font-mono text-lg font-bold tracking-[0.2em]">{session.attendanceCode}</span>
+                  </span>
+                )}
                 <span>Time remaining: {Math.floor(secondsRemaining / 60)}:{String(secondsRemaining % 60).padStart(2, '0')}</span>
                 <span>Started: {formatTime(session.startedAt)}</span>
               </>

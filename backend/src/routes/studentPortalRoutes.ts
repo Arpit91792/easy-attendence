@@ -8,6 +8,7 @@ import {
   getStudentProfileHandler,
   getAdminStudentHandler,
   listAdminStudentsHandler,
+  markStudentAttendanceWithCodeHandler,
   registerStudentFromDeviceHandler,
   revokeStudentPortalRegistrationHandler,
   studentLoginHandler,
@@ -27,6 +28,15 @@ const loginLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, message: 'Too many device verification attempts. Try again later.' },
+});
+const attendanceCodeLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => `student:${req.student?.studentId ?? 'unknown'}`,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many attendance code attempts. Try again later.' },
 });
 
 router.use(requireTrustedOrigin);
@@ -82,6 +92,14 @@ router.get(
   requireChromeStudentBrowser,
   requireStudentAuth,
   asyncHandler(getStudentProfileHandler)
+);
+router.post(
+  '/attendance/code',
+  requireDatabase,
+  requireChromeStudentBrowser,
+  requireStudentAuth,
+  attendanceCodeLimiter,
+  asyncHandler(markStudentAttendanceWithCodeHandler)
 );
 router.get(
   '/summary',

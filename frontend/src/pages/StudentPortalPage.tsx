@@ -60,6 +60,13 @@ interface AttendanceHistoryItem {
   geofenceRadius?: number;
 }
 
+interface AttendanceLocation {
+  latitude: number;
+  longitude: number;
+  accuracy: number;
+  timestamp: number;
+}
+
 interface HistoryPage {
   page: number;
   limit: number;
@@ -68,9 +75,34 @@ interface HistoryPage {
 }
 
 function getErrorMessage(error: unknown, fallback: string) {
-  return axios.isAxiosError<{ message?: string }>(error)
-    ? error.response?.data?.message || fallback
-    : fallback;
+  if (axios.isAxiosError<{ message?: string }>(error)) {
+    return error.response?.data?.message || fallback;
+  }
+  return error instanceof Error ? error.message : fallback;
+}
+
+function getCurrentAttendanceLocation(): Promise<AttendanceLocation> {
+  if (!navigator.geolocation) {
+    return Promise.reject(new Error('This browser cannot provide the location required for attendance.'));
+  }
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(
+      ({ coords, timestamp }) => resolve({
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        accuracy: coords.accuracy,
+        timestamp,
+      }),
+      (error) => reject(new Error(
+        error.code === error.PERMISSION_DENIED
+          ? 'Allow location access in Chrome to verify your attendance.'
+          : error.code === error.TIMEOUT
+            ? 'Location lookup timed out. Please try again.'
+            : 'Unable to determine your current location.'
+      )),
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15_000 }
+    );
+  });
 }
 
 function formatDate(value: string) {
@@ -136,6 +168,9 @@ export function StudentPortalPage() {
   });
   const [page, setPage] = useState(1);
   const [enrollmentNo, setEnrollmentNo] = useState('');
+  const [attendanceCode, setAttendanceCode] = useState('');
+  const [markingAttendance, setMarkingAttendance] = useState(false);
+  const [attendanceNotice, setAttendanceNotice] = useState('');
   const [detail, setDetail] = useState<AttendanceHistoryItem | null>(null);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -252,6 +287,32 @@ export function StudentPortalPage() {
       setDetail(null);
     } catch (logoutError) {
       setError(getErrorMessage(logoutError, 'Unable to sign out. Please try again.'));
+    }
+  };
+
+  const handleAttendanceCodeSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError('');
+    setAttendanceNotice('');
+    setMarkingAttendance(true);
+    try {
+      try {
+        await api.post('/student-portal/attendance/code', { code: attendanceCode });
+      } catch (requestError) {
+        const code = axios.isAxiosError<{ code?: string }>(requestError)
+          ? requestError.response?.data?.code
+          : undefined;
+        if (code !== 'LOCATION_REQUIRED') throw requestError;
+        const location = await getCurrentAttendanceLocation();
+        await api.post('/student-portal/attendance/code', { code: attendanceCode, location });
+      }
+      setAttendanceCode('');
+      setAttendanceNotice('Attendance marked Present. It will appear in your history after the teacher completes the session.');
+      void loadDashboard(false);
+    } catch (requestError) {
+      setError(getErrorMessage(requestError, 'Unable to mark attendance with this code.'));
+    } finally {
+      setMarkingAttendance(false);
     }
   };
 
@@ -401,6 +462,39 @@ export function StudentPortalPage() {
                 <p className="mt-1 truncate text-sm font-semibold">{value}</p>
               </div>
             ))}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Mark Attendance</CardTitle>
+            <CardDescription>
+              Enter the four-digit code shown by your teacher. Chrome may ask for your location if the class requires GPS verification.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <form onSubmit={handleAttendanceCodeSubmit} className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <label className="block space-y-1.5 text-sm font-medium sm:max-w-xs">
+                Attendance Code
+                <Input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9]{4}"
+                  maxLength={4}
+                  placeholder="4-digit code"
+                  value={attendanceCode}
+                  onChange={(event) => setAttendanceCode(event.target.value.replace(/\D/g, '').slice(0, 4))}
+                  required
+                />
+              </label>
+              <Button type="submit" disabled={attendanceCode.length !== 4 || markingAttendance}>
+                {markingAttendance ? 'Verifying…' : 'Mark Attendance'}
+              </Button>
+            </form>
+            {attendanceNotice && (
+              <p role="status" className="text-sm text-emerald-700 dark:text-emerald-300">{attendanceNotice}</p>
+            )}
           </CardContent>
         </Card>
 
