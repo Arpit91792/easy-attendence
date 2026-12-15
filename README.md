@@ -119,9 +119,12 @@ npm run build
   student's enrolled class; configured GPS geofencing is still enforced.
 - Students signed in to the Student Portal on their registered Chrome device
   can be marked automatically for active geofenced classes when their reported
-  location is inside the allowed radius. Location permission must be allowed and
-  the portal must remain open; the code and QR options remain available as
-  fallbacks. Browser-reported GPS does not prove physical presence perfectly.
+  location is inside the configured boundary. Classes can use the existing
+  5–50 metre radius circle or a four-corner polygon selected on the map; polygon
+  corners must form a non-crossing boundary and fit within 100 metres of each
+  other. Location permission must be allowed and the portal must remain open;
+  the code and QR options remain available as fallbacks. Browser-reported GPS
+  does not prove physical presence perfectly.
 - Optional native student apps are available in `student-android/` and
   `student-ios/` for opted-in background geofence checks when the website is
   closed. Students must explicitly enable tracking and grant the platform's

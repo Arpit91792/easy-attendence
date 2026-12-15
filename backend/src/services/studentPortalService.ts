@@ -588,7 +588,12 @@ interface EligibleSession {
     semester: string;
     section: string;
     kind: string;
-    geofencing?: { enabled: boolean; radius?: number };
+    geofencing?: {
+      enabled: boolean;
+      shape?: 'CIRCLE' | 'POLYGON';
+      points?: Array<{ latitude: number; longitude: number }>;
+      radius?: number;
+    };
   };
   subject: { name: string };
 }
@@ -694,7 +699,13 @@ function sessionOutput(session: EligibleSession, record: StudentAttendanceRecord
     gpsVerificationStatus: record?.locationVerification?.enabled
       ? record.locationVerification.verified ? 'VERIFIED' : 'NOT_VERIFIED'
       : 'NOT_APPLICABLE',
-    geofenceRadius: session.class.geofencing?.enabled
+    geofenceShape: session.class.geofencing?.enabled
+      ? session.class.geofencing.shape ??
+        (session.class.geofencing.points ? 'POLYGON' : 'CIRCLE')
+      : undefined,
+    geofenceRadius: session.class.geofencing?.enabled &&
+      session.class.geofencing.shape !== 'POLYGON' &&
+      !session.class.geofencing.points
       ? session.class.geofencing.radius
       : undefined,
   };

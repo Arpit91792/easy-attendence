@@ -44,8 +44,10 @@ export interface InstitutionClass {
   createdAt: string;
   geofencing?: {
     enabled: boolean;
+    shape?: 'CIRCLE' | 'POLYGON';
     latitude?: number;
     longitude?: number;
+    points?: Array<{ latitude: number; longitude: number }>;
     radius: number;
   };
 }

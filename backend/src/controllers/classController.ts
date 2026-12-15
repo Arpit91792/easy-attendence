@@ -17,25 +17,41 @@ import {
   updateClassGeofencing,
 } from '../services/classService';
 import {
+  isValidGeofencePolygon,
   MAX_GEOFENCE_RADIUS_METERS,
   MIN_GEOFENCE_RADIUS_METERS,
 } from '../services/geofencingService';
 
 const geofencingSchema = z.object({
   enabled: z.boolean(),
+  shape: z.enum(['CIRCLE', 'POLYGON']).optional(),
   latitude: z.number().finite().min(-90).max(90).optional(),
   longitude: z.number().finite().min(-180).max(180).optional(),
+  points: z.array(z.object({
+    latitude: z.number().finite().min(-90).max(90),
+    longitude: z.number().finite().min(-180).max(180),
+  }).strict()).length(4).optional(),
   radius: z.number()
     .finite()
     .min(MIN_GEOFENCE_RADIUS_METERS)
     .max(MAX_GEOFENCE_RADIUS_METERS)
     .default(MAX_GEOFENCE_RADIUS_METERS),
 }).superRefine((value, context) => {
-  if (value.enabled && (value.latitude === undefined || value.longitude === undefined)) {
+  const shape = value.shape ?? (value.points ? 'POLYGON' : 'CIRCLE');
+  if (value.enabled && shape === 'CIRCLE' &&
+    (value.latitude === undefined || value.longitude === undefined)) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['latitude'],
-      message: 'A location is mandatory when geofencing is enabled.',
+      message: 'A center location is mandatory for circular geofencing.',
+    });
+  }
+  if (value.enabled && shape === 'POLYGON' &&
+    (!value.points || !isValidGeofencePolygon(value.points))) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['points'],
+      message: 'Polygon geofencing needs four valid, distinct points forming a non-crossing boundary.',
     });
   }
 });

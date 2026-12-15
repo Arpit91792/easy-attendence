@@ -58,6 +58,7 @@ interface AttendanceHistoryItem {
   markedAt?: string;
   gpsVerificationStatus: 'VERIFIED' | 'NOT_VERIFIED' | 'NOT_APPLICABLE';
   geofenceRadius?: number;
+  geofenceShape?: 'CIRCLE' | 'POLYGON';
 }
 
 interface AttendanceLocation {
@@ -684,7 +685,7 @@ export function StudentPortalPage() {
               <div><dt className="text-xs text-muted-foreground">Attendance</dt><dd className="mt-1 font-medium">{detail.attendanceStatus === 'PRESENT' ? 'Present' : 'Absent'}</dd></div>
               <div><dt className="text-xs text-muted-foreground">Marked at</dt><dd className="mt-1 font-medium">{detail.markedAt ? formatTime(detail.markedAt) : 'Not applicable'}</dd></div>
               <div><dt className="text-xs text-muted-foreground">GPS verification</dt><dd className="mt-1 font-medium">{detail.gpsVerificationStatus.replace(/_/g, ' ').toLowerCase()}</dd></div>
-              <div><dt className="text-xs text-muted-foreground">Geofence radius</dt><dd className="mt-1 font-medium">{detail.geofenceRadius ? `${detail.geofenceRadius} m` : 'Not applicable'}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Geofence</dt><dd className="mt-1 font-medium">{detail.geofenceShape === 'POLYGON' ? 'Four-point boundary' : detail.geofenceRadius ? `${detail.geofenceRadius} m radius` : 'Not applicable'}</dd></div>
             </dl>
           </section>
         </div>

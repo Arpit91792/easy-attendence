@@ -7,6 +7,7 @@ import { StudentDevice } from '../models/StudentDevice';
 import { Subject, SubjectFields } from '../models/Subject';
 import { User, UserFields } from '../models/User';
 import { AttendanceSession } from '../models/AttendanceSession';
+import type { GeofencePoint } from './geofencingService';
 
 type PopulatedTeacher = Pick<UserFields, 'name' | 'email' | 'role'> & {
   _id: Types.ObjectId;
@@ -44,8 +45,10 @@ export interface NewClassInput {
   students: NewClassStudent[];
   geofencing?: {
     enabled: boolean;
+    shape?: 'CIRCLE' | 'POLYGON';
     latitude?: number;
     longitude?: number;
+    points?: GeofencePoint[];
     radius: number;
   };
   eventName?: string;
@@ -113,11 +116,13 @@ function classOutput(
     geofencing: classRecord.geofencing
       ? {
           enabled: Boolean(classRecord.geofencing.enabled),
+          shape: classRecord.geofencing.shape ?? (classRecord.geofencing.points ? 'POLYGON' : 'CIRCLE'),
           latitude: classRecord.geofencing.latitude,
           longitude: classRecord.geofencing.longitude,
+          points: classRecord.geofencing.points,
           radius: classRecord.geofencing.radius ?? 50,
         }
-      : { enabled: false, radius: 50 },
+          : { enabled: false, shape: 'CIRCLE', radius: 50 },
     createdAt: classRecord.createdAt,
   };
 }
@@ -370,8 +375,10 @@ export async function updateClass(
     subjectIds?: string[];
     geofencing?: {
       enabled: boolean;
+      shape?: 'CIRCLE' | 'POLYGON';
       latitude?: number;
       longitude?: number;
+      points?: GeofencePoint[];
       radius: number;
     };
   }
@@ -403,8 +410,11 @@ export async function updateClass(
 
   const geofencingChanged = input.geofencing
     ? Boolean(classRecord.geofencing?.enabled) !== input.geofencing.enabled ||
+      (classRecord.geofencing?.shape ?? (classRecord.geofencing?.points ? 'POLYGON' : 'CIRCLE')) !==
+        (input.geofencing.shape ?? (input.geofencing.points ? 'POLYGON' : 'CIRCLE')) ||
       (classRecord.geofencing?.latitude ?? null) !== (input.geofencing.latitude ?? null) ||
       (classRecord.geofencing?.longitude ?? null) !== (input.geofencing.longitude ?? null) ||
+      JSON.stringify(classRecord.geofencing?.points ?? []) !== JSON.stringify(input.geofencing.points ?? []) ||
       (classRecord.geofencing?.radius ?? 50) !== input.geofencing.radius
     : false;
   if (geofencingChanged) {
@@ -444,10 +454,19 @@ export async function updateClass(
   Object.assign(classRecord, next);
   if (input.geofencing) {
     const now = new Date();
+    const shape = input.geofencing.shape ?? (input.geofencing.points ? 'POLYGON' : 'CIRCLE');
     classRecord.geofencing = {
       enabled: input.geofencing.enabled,
-      latitude: input.geofencing.enabled ? input.geofencing.latitude : undefined,
-      longitude: input.geofencing.enabled ? input.geofencing.longitude : undefined,
+      shape,
+      latitude: input.geofencing.enabled && shape === 'CIRCLE'
+        ? input.geofencing.latitude
+        : undefined,
+      longitude: input.geofencing.enabled && shape === 'CIRCLE'
+        ? input.geofencing.longitude
+        : undefined,
+      points: input.geofencing.enabled && shape === 'POLYGON'
+        ? input.geofencing.points
+        : undefined,
       radius: input.geofencing.enabled ? input.geofencing.radius : 50,
       createdAt: classRecord.geofencing?.createdAt || now,
       updatedAt: now,
@@ -464,7 +483,14 @@ export async function updateClassGeofencing(
   classId: string,
   actorId: string,
   actorRole: 'SUPER_ADMIN' | 'TEACHER',
-  geofencing: { enabled: boolean; latitude?: number; longitude?: number; radius: number }
+  geofencing: {
+    enabled: boolean;
+    shape?: 'CIRCLE' | 'POLYGON';
+    latitude?: number;
+    longitude?: number;
+    points?: GeofencePoint[];
+    radius: number;
+  }
 ) {
   if (!Types.ObjectId.isValid(classId)) return null;
   const filter: Record<string, unknown> = { _id: classId, isActive: true };
@@ -484,10 +510,19 @@ export async function updateClassGeofencing(
   }
 
   const now = new Date();
+  const shape = geofencing.shape ?? (geofencing.points ? 'POLYGON' : 'CIRCLE');
   classRecord.geofencing = {
     enabled: geofencing.enabled,
-    latitude: geofencing.enabled ? geofencing.latitude : undefined,
-    longitude: geofencing.enabled ? geofencing.longitude : undefined,
+    shape,
+    latitude: geofencing.enabled && shape === 'CIRCLE'
+      ? geofencing.latitude
+      : undefined,
+    longitude: geofencing.enabled && shape === 'CIRCLE'
+      ? geofencing.longitude
+      : undefined,
+    points: geofencing.enabled && shape === 'POLYGON'
+      ? geofencing.points
+      : undefined,
     radius: geofencing.enabled ? geofencing.radius : 50,
     createdAt: classRecord.geofencing?.createdAt || now,
     updatedAt: now,

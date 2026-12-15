@@ -15,6 +15,8 @@ import { hashAttendanceDeviceId } from './attendanceDeviceIdentity';
 import {
   calculateDistanceMeters,
   GeofenceBoundary,
+  GeofencePoint,
+  isValidGeofencePolygon,
   isLocationWithinGeofence,
   MAX_GEOFENCE_RADIUS_METERS,
   MIN_GEOFENCE_RADIUS_METERS,
@@ -187,12 +189,26 @@ function activeSessionError() {
 
 type GeofencingConfiguration = {
   enabled?: boolean;
+  shape?: 'CIRCLE' | 'POLYGON';
   latitude?: number;
   longitude?: number;
+  points?: GeofencePoint[];
   radius?: number;
 };
 
 function createGeofenceBoundary(geofencing: GeofencingConfiguration): GeofenceBoundary {
+  const shape = geofencing.shape ?? (geofencing.points ? 'POLYGON' : 'CIRCLE');
+  if (shape === 'POLYGON') {
+    if (!geofencing.points || !isValidGeofencePolygon(geofencing.points)) {
+      throw new AttendanceWorkflowError(
+        'Class geofencing polygon is invalid. Attendance cannot be marked.',
+        500,
+        'INVALID_CLASS_LOCATION'
+      );
+    }
+    return { shape, points: geofencing.points };
+  }
+
   const { latitude, longitude, radius } = geofencing;
   if (
     typeof latitude !== 'number' ||
@@ -214,7 +230,7 @@ function createGeofenceBoundary(geofencing: GeofencingConfiguration): GeofenceBo
       'INVALID_CLASS_LOCATION'
     );
   }
-  return { latitude, longitude, radius };
+  return { shape, latitude, longitude, radius };
 }
 
 async function resolveGeofenceBoundary(
@@ -284,32 +300,43 @@ export async function verifyGeofence(
     };
     throw new AttendanceWorkflowError(messages[validationFailure], 400, validationFailure);
   }
-  const distance = calculateDistanceMeters(
-    boundary.latitude,
-    boundary.longitude,
-    location.latitude,
-    location.longitude
-  );
-  if (distance > boundary.radius) {
+  const isInsideBoundary = isLocationWithinGeofence(location, boundary);
+  const distance = boundary.shape === 'CIRCLE'
+    ? calculateDistanceMeters(
+        boundary.latitude,
+        boundary.longitude,
+        location.latitude,
+        location.longitude
+      )
+    : undefined;
+  if (!isInsideBoundary) {
     await AuditLog.create({
       actorId: studentId,
       action: 'LOCATION_VERIFICATION_FAILED',
       entityType: 'AttendanceSession',
       entityId: String(classId),
       reason: 'OUTSIDE_GEOFENCE',
-      details: { distanceInMeters: Math.round(distance * 10) / 10, accuracyInMeters: location.accuracy },
+      details: {
+        ...(distance !== undefined ? { distanceInMeters: Math.round(distance * 10) / 10 } : {}),
+        shape: boundary.shape,
+        accuracyInMeters: location.accuracy,
+      },
     });
     throw new AttendanceWorkflowError(
       'You are outside the allowed attendance location.',
       403,
       'OUTSIDE_GEOFENCE',
-      { distanceInMeters: Math.round(distance * 10) / 10, radiusInMeters: boundary.radius }
+      {
+        ...(distance !== undefined ? { distanceInMeters: Math.round(distance * 10) / 10 } : {}),
+        ...(boundary.shape === 'CIRCLE' ? { radiusInMeters: boundary.radius } : {}),
+        shape: boundary.shape,
+      }
     );
   }
   return {
     enabled: true,
     verified: true,
-    distanceInMeters: Math.round(distance * 10) / 10,
+    distanceInMeters: distance !== undefined ? Math.round(distance * 10) / 10 : undefined,
     accuracyInMeters: location.accuracy,
     verifiedAt: new Date(),
   };
@@ -769,6 +796,8 @@ export async function getPublicSession(
       broadcasterStatus: session.broadcasterStatus,
       geofencing: {
         enabled: Boolean(classRecord.geofencing?.enabled),
+        shape: classRecord.geofencing?.shape ??
+          (classRecord.geofencing?.points ? 'POLYGON' : 'CIRCLE'),
         radius: classRecord.geofencing?.radius ?? 50,
       },
     };
@@ -798,6 +827,8 @@ export async function getPublicSession(
     broadcasterStatus: session.broadcasterStatus,
     geofencing: {
       enabled: Boolean(classRecord.geofencing?.enabled),
+      shape: classRecord.geofencing?.shape ??
+        (classRecord.geofencing?.points ? 'POLYGON' : 'CIRCLE'),
       radius: classRecord.geofencing?.radius ?? 50,
     },
   };

@@ -2,8 +2,10 @@ import { Model, model, models, Schema, Types } from 'mongoose';
 
 export interface ClassGeofencing {
   enabled: boolean;
+  shape?: 'CIRCLE' | 'POLYGON';
   latitude?: number;
   longitude?: number;
+  points?: Array<{ latitude: number; longitude: number }>;
   radius: number;
   createdAt?: Date;
   updatedAt?: Date;
@@ -30,6 +32,14 @@ export interface AcademicClassFields {
   updatedAt?: Date;
 }
 
+const geofencePointSchema = new Schema(
+  {
+    latitude: { type: Number, required: true, min: -90, max: 90 },
+    longitude: { type: Number, required: true, min: -180, max: 180 },
+  },
+  { _id: false }
+);
+
 const academicClassSchema = new Schema<AcademicClassFields>(
   {
     kind: { type: String, enum: ['CLASS', 'EVENT'], default: 'CLASS', required: true },
@@ -44,8 +54,13 @@ const academicClassSchema = new Schema<AcademicClassFields>(
     isActive: { type: Boolean, default: true, required: true },
     geofencing: {
       enabled: { type: Boolean, default: false, required: true },
+      shape: { type: String, enum: ['CIRCLE', 'POLYGON'] },
       latitude: { type: Number, min: -90, max: 90 },
       longitude: { type: Number, min: -180, max: 180 },
+      points: {
+        type: [geofencePointSchema],
+        default: undefined,
+      },
       radius: { type: Number, default: 50, min: 0.01, max: 50 },
       createdAt: { type: Date },
       updatedAt: { type: Date },

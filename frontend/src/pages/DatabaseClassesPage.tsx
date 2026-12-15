@@ -37,8 +37,10 @@ interface ClassDraft {
   customIdentifierLabel?: string;
   geofencing: {
     enabled: boolean;
+    shape: 'CIRCLE' | 'POLYGON';
     latitude?: number;
     longitude?: number;
+    points?: Array<{ latitude: number; longitude: number }>;
     radius: number;
   };
 }
@@ -420,7 +422,9 @@ export function DatabaseClassesPage() {
                     </Badge>
                     <Badge variant={classRecord.geofencing?.enabled ? 'success' : 'secondary'}>
                       {classRecord.geofencing?.enabled
-                        ? `Geofence: ${classRecord.geofencing.radius || 50} m`
+                        ? classRecord.geofencing.shape === 'POLYGON' || classRecord.geofencing.points
+                          ? 'Geofence: 4 points'
+                          : `Geofence: ${classRecord.geofencing.radius || 50} m`
                         : 'Geofencing disabled'}
                     </Badge>
                   </div>
@@ -669,11 +673,16 @@ function EditClassModal({
   const [section, setSection] = useState(classRecord.section);
   const [academicYear, setAcademicYear] = useState(classRecord.academicYear);
   const [enabled, setEnabled] = useState(Boolean(classRecord.geofencing?.enabled));
+  const [shape, setShape] = useState<'CIRCLE' | 'POLYGON'>(
+    classRecord.geofencing?.shape ?? (classRecord.geofencing?.points ? 'POLYGON' : 'CIRCLE')
+  );
   const [radius, setRadius] = useState(classRecord.geofencing?.radius || 50);
   const [customRadius, setCustomRadius] = useState(String(classRecord.geofencing?.radius || 50));
   const [location, setLocation] = useState<GeofenceValue>({
+    shape: classRecord.geofencing?.shape ?? (classRecord.geofencing?.points ? 'POLYGON' : 'CIRCLE'),
     latitude: classRecord.geofencing?.latitude ?? null,
     longitude: classRecord.geofencing?.longitude ?? null,
+    points: classRecord.geofencing?.points ?? [],
     radius: classRecord.geofencing?.radius || 50,
   });
   const [error, setError] = useState('');
@@ -697,19 +706,27 @@ function EditClassModal({
       setError('Geofence radius must be between 5 and 50 metres.');
       return;
     }
-    if (enabled && (location.latitude === null || location.longitude === null)) {
-      setError('Select a location before enabling geofencing.');
+    if (enabled && shape === 'CIRCLE' &&
+      (location.latitude === null || location.longitude === null)) {
+      setError('Select a center location before enabling circular geofencing.');
+      return;
+    }
+    if (enabled && shape === 'POLYGON' && location.points.length !== 4) {
+      setError('Select exactly four boundary points before enabling polygon geofencing.');
       return;
     }
     if (
       enabled &&
-      (location.latitude !== classRecord.geofencing?.latitude ||
+      (shape !== (classRecord.geofencing?.shape ??
+          (classRecord.geofencing?.points ? 'POLYGON' : 'CIRCLE')) ||
+        location.latitude !== classRecord.geofencing?.latitude ||
         location.longitude !== classRecord.geofencing?.longitude ||
+        JSON.stringify(location.points) !== JSON.stringify(classRecord.geofencing?.points ?? []) ||
         numericRadius !== (classRecord.geofencing?.radius || 50)) &&
       !confirmLocation
     ) {
       setConfirmLocation(true);
-      setError('Confirm the location or geofence radius change before saving.');
+      setError('Confirm the geofence boundary change before saving.');
       return;
     }
     if (!confirmActiveChange) {
@@ -726,8 +743,13 @@ function EditClassModal({
         academicYear: academicYear.trim(),
         geofencing: {
           enabled,
+          shape,
           ...(enabled
-            ? { latitude: location.latitude as number, longitude: location.longitude as number }
+            ? shape === 'POLYGON'
+              ? { points: location.points }
+              : location.latitude !== null && location.longitude !== null
+                ? { latitude: location.latitude, longitude: location.longitude }
+                : {}
             : {}),
           radius: numericRadius,
         },
@@ -741,6 +763,11 @@ function EditClassModal({
     setRadius(value);
     setCustomRadius(String(value));
     setLocation((current) => ({ ...current, radius: value }));
+  };
+
+  const setGeofenceShape = (nextShape: 'CIRCLE' | 'POLYGON') => {
+    setShape(nextShape);
+    setLocation((current) => ({ ...current, shape: nextShape }));
   };
 
   return (
@@ -811,18 +838,8 @@ function EditClassModal({
             <div className="space-y-3">
               <GeofenceMap
                 value={location}
-                onChange={(next) => setLocation({ ...next, radius })}
+                onChange={(next) => setLocation({ ...next, shape, radius })}
               />
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="space-y-1 text-xs font-medium">
-                  Latitude
-                  <Input value={location.latitude?.toFixed(6) ?? ''} readOnly />
-                </label>
-                <label className="space-y-1 text-xs font-medium">
-                  Longitude
-                  <Input value={location.longitude?.toFixed(6) ?? ''} readOnly />
-                </label>
-              </div>
             </div>
           )}
 
@@ -834,7 +851,15 @@ function EditClassModal({
               </label>
               {enabled && (
                 <>
-                  <div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" variant={shape === 'POLYGON' ? 'default' : 'outline'} onClick={() => setGeofenceShape('POLYGON')}>
+                      Four-point boundary
+                    </Button>
+                    <Button type="button" variant={shape === 'CIRCLE' ? 'default' : 'outline'} onClick={() => setGeofenceShape('CIRCLE')}>
+                      Radius circle
+                    </Button>
+                  </div>
+                  {shape === 'CIRCLE' && <div>
                     <p className="mb-2 text-sm font-medium">Radius</p>
                     <div className="flex flex-wrap gap-2">
                       {[5,10,15,20,25,30,35,40,45,50].map((option) => (
@@ -858,8 +883,13 @@ function EditClassModal({
                       }}
                     />
                   </label>
-                  <GeofenceMap value={{ ...location, radius }} onChange={(next) => setLocation({ ...next, radius })} />
-                  <p className="text-sm text-muted-foreground">Selected geofence radius: {radius} metres</p>
+                  </div>}
+                  <GeofenceMap value={{ ...location, shape, radius }} onChange={(next) => setLocation({ ...next, shape, radius })} />
+                  <p className="text-sm text-muted-foreground">
+                    {shape === 'POLYGON'
+                      ? `Selected boundary points: ${location.points.length}/4`
+                      : `Selected geofence radius: ${radius} metres`}
+                  </p>
                 </>
               )}
             </div>
@@ -918,8 +948,10 @@ function CreateClassModal({
   const [generatingStudents, setGeneratingStudents] = useState(false);
   const [geofencingEnabled, setGeofencingEnabled] = useState(false);
   const [geofenceLocation, setGeofenceLocation] = useState<GeofenceValue>({
+    shape: 'POLYGON',
     latitude: null,
     longitude: null,
+    points: [],
     radius: 50,
   });
   const nextStudentId = useRef(0);
@@ -1055,11 +1087,14 @@ function CreateClassModal({
     setSubmitError('');
     setStudentValidationErrors([]);
 
-    if (
-      geofencingEnabled &&
-      (geofenceLocation.latitude === null || geofenceLocation.longitude === null)
-    ) {
-      setSubmitError(`Select a geofence location before saving the ${kind === 'EVENT' ? 'event' : 'class'}.`);
+    if (geofencingEnabled && geofenceLocation.shape === 'POLYGON' &&
+      geofenceLocation.points.length !== 4) {
+      setSubmitError(`Select exactly four geofence boundary points before saving the ${kind === 'EVENT' ? 'event' : 'class'}.`);
+      return;
+    }
+    if (geofencingEnabled && geofenceLocation.shape === 'CIRCLE' &&
+      (geofenceLocation.latitude === null || geofenceLocation.longitude === null)) {
+      setSubmitError(`Select a geofence center before saving the ${kind === 'EVENT' ? 'event' : 'class'}.`);
       return;
     }
     if (kind === 'EVENT' && eventName.trim().length < 2) {
@@ -1159,12 +1194,17 @@ function CreateClassModal({
           : {}),
         geofencing: {
           enabled: geofencingEnabled,
+          shape: geofenceLocation.shape,
           ...(geofencingEnabled
-            ? {
-                latitude: geofenceLocation.latitude as number,
-                longitude: geofenceLocation.longitude as number,
-                radius: 50,
-              }
+            ? geofenceLocation.shape === 'POLYGON'
+              ? { points: geofenceLocation.points, radius: 50 }
+              : geofenceLocation.latitude !== null && geofenceLocation.longitude !== null
+                ? {
+                    latitude: geofenceLocation.latitude,
+                    longitude: geofenceLocation.longitude,
+                    radius: 50,
+                  }
+                : { radius: 50 }
             : { radius: 50 }),
         },
       });
@@ -1295,7 +1335,7 @@ function CreateClassModal({
               <div>
                 <h3 className="text-sm font-semibold">Location & GPS Geofencing</h3>
                 <p className="text-xs text-muted-foreground">
-                  Limit QR attendance to the selected {kind === 'EVENT' ? 'event' : 'class'} location. The maximum radius is 50 metres.
+                  Limit attendance to a selected circle or four-point map boundary. Polygon corners must fit within 100 metres of each other.
                 </p>
               </div>
               <label className="flex shrink-0 items-center gap-2 text-sm font-medium">
@@ -1311,24 +1351,42 @@ function CreateClassModal({
             </div>
             {geofencingEnabled && (
               <div className="space-y-3 rounded-lg border border-border p-3">
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant={geofenceLocation.shape === 'POLYGON' ? 'default' : 'outline'}
+                    onClick={() => setGeofenceLocation((current) => ({ ...current, shape: 'POLYGON' }))}
+                  >
+                    Four-point boundary
+                  </Button>
+                  <Button
+                    type="button"
+                    variant={geofenceLocation.shape === 'CIRCLE' ? 'default' : 'outline'}
+                    onClick={() => setGeofenceLocation((current) => ({ ...current, shape: 'CIRCLE' }))}
+                  >
+                    Radius circle
+                  </Button>
+                </div>
                 <GeofenceMap
                   value={geofenceLocation}
                   onChange={(next) => setGeofenceLocation({ ...next, radius: 50 })}
                 />
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <label className="space-y-1 text-xs font-medium">
-                    Latitude
-                    <Input value={geofenceLocation.latitude?.toFixed(6) ?? ''} readOnly placeholder="Not selected" />
-                  </label>
-                  <label className="space-y-1 text-xs font-medium">
-                    Longitude
-                    <Input value={geofenceLocation.longitude?.toFixed(6) ?? ''} readOnly placeholder="Not selected" />
-                  </label>
-                  <label className="space-y-1 text-xs font-medium">
-                    Geofence radius
-                    <Input value="50 metres" readOnly />
-                  </label>
-                </div>
+                {geofenceLocation.shape === 'CIRCLE' && (
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <label className="space-y-1 text-xs font-medium">
+                      Latitude
+                      <Input value={geofenceLocation.latitude?.toFixed(6) ?? ''} readOnly placeholder="Not selected" />
+                    </label>
+                    <label className="space-y-1 text-xs font-medium">
+                      Longitude
+                      <Input value={geofenceLocation.longitude?.toFixed(6) ?? ''} readOnly placeholder="Not selected" />
+                    </label>
+                    <label className="space-y-1 text-xs font-medium">
+                      Geofence radius
+                      <Input value="50 metres" readOnly />
+                    </label>
+                  </div>
+                )}
               </div>
             )}
           </section>

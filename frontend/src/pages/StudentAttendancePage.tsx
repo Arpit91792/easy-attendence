@@ -37,7 +37,8 @@ interface PublicSession {
   expiresAt: string;
   geofencing?: {
     enabled: boolean;
-    radius: number;
+    shape?: 'CIRCLE' | 'POLYGON';
+    radius?: number;
   };
 }
 
@@ -836,12 +837,20 @@ export function StudentAttendancePage() {
                       {location && (
                         <p>GPS Accuracy: {Math.round(location.accuracy)} metres</p>
                       )}
-                      {backendDistance !== null ? (
-                        <p>Distance from class: {Math.round(backendDistance)} metres</p>
+                      {session.geofencing.shape === 'POLYGON' ? (
+                        <p>Boundary type: four-point geofence</p>
                       ) : (
-                        <p>{verifyingLocation ? 'Checking distance…' : 'Distance from class: unavailable'}</p>
+                        <>
+                          {backendDistance !== null ? (
+                            <p>Distance from class: {Math.round(backendDistance)} metres</p>
+                          ) : (
+                            <p>{verifyingLocation ? 'Checking distance…' : 'Distance from class: unavailable'}</p>
+                          )}
+                          {session.geofencing.radius && (
+                            <p>Geofence radius: {session.geofencing.radius} metres</p>
+                          )}
+                        </>
                       )}
-                      <p>Geofence radius: {session.geofencing.radius} metres</p>
                       {location && location.accuracy > 30 && (
                         <p>Improving location accuracy. Please retry.</p>
                       )}

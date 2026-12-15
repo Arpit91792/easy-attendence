@@ -6,6 +6,8 @@ import { Enrollment } from '../src/models/Enrollment';
 import { StudentDevice } from '../src/models/StudentDevice';
 import {
   calculateDistanceMeters,
+  GeofencePoint,
+  isValidGeofencePolygon,
   isLocationWithinGeofence,
   validateLocationInput,
 } from '../src/services/geofencingService';
@@ -309,7 +311,7 @@ test('Haversine accepts points inside and exactly on a 50 metre boundary', () =>
 });
 
 test('geofence auto check-in accepts a student inside the radius and rejects one outside', () => {
-  const geofence = { latitude: 23.2599, longitude: 77.4126, radius: 50 };
+  const geofence = { shape: 'CIRCLE' as const, latitude: 23.2599, longitude: 77.4126, radius: 50 };
   assert.equal(isLocationWithinGeofence(
     { latitude: 23.2599, longitude: 77.4126 },
     geofence
@@ -323,6 +325,49 @@ test('geofence auto check-in accepts a student inside the radius and rejects one
     { latitude: boundaryLatitude + 0.001, longitude: geofence.longitude },
     geofence
   ), false);
+});
+
+test('four-point geofence accepts inside and edge locations but rejects outside locations', () => {
+  const polygon: [GeofencePoint, GeofencePoint, GeofencePoint, GeofencePoint] = [
+    { latitude: 23.2600, longitude: 77.4100 },
+    { latitude: 23.2600, longitude: 77.4105 },
+    { latitude: 23.2605, longitude: 77.4105 },
+    { latitude: 23.2605, longitude: 77.4100 },
+  ];
+  assert.equal(isValidGeofencePolygon(polygon), true);
+  assert.equal(isLocationWithinGeofence(
+    { latitude: 23.26025, longitude: 77.41025 },
+    { shape: 'POLYGON', points: polygon }
+  ), true);
+  assert.equal(isLocationWithinGeofence(
+    { latitude: 23.2600, longitude: 77.41025 },
+    { shape: 'POLYGON', points: polygon }
+  ), true);
+  assert.equal(isLocationWithinGeofence(
+    { latitude: 23.2610, longitude: 77.41025 },
+    { shape: 'POLYGON', points: polygon }
+  ), false);
+});
+
+test('four-point geofence rejects duplicate, crossing, and oversized boundaries', () => {
+  assert.equal(isValidGeofencePolygon([
+    { latitude: 23.2600, longitude: 77.4100 },
+    { latitude: 23.2600, longitude: 77.4105 },
+    { latitude: 23.2605, longitude: 77.4100 },
+    { latitude: 23.2605, longitude: 77.4105 },
+  ]), false);
+  assert.equal(isValidGeofencePolygon([
+    { latitude: 23.2600, longitude: 77.4100 },
+    { latitude: 23.2600, longitude: 77.4105 },
+    { latitude: 23.2600, longitude: 77.4105 },
+    { latitude: 23.2605, longitude: 77.4100 },
+  ]), false);
+  assert.equal(isValidGeofencePolygon([
+    { latitude: 23.2600, longitude: 77.4100 },
+    { latitude: 23.2600, longitude: 77.4110 },
+    { latitude: 23.2605, longitude: 77.4110 },
+    { latitude: 23.2605, longitude: 77.4100 },
+  ]), false);
 });
 
 test('GPS location rejects stale and inaccurate readings', () => {
