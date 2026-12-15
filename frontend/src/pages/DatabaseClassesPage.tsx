@@ -859,31 +859,34 @@ function EditClassModal({
                       Radius circle
                     </Button>
                   </div>
-                  {shape === 'CIRCLE' && <div>
-                    <p className="mb-2 text-sm font-medium">Radius</p>
-                    <div className="flex flex-wrap gap-2">
-                      {[5,10,15,20,25,30,35,40,45,50].map((option) => (
-                        <Button key={option} type="button" size="sm" variant={radius === option ? 'default' : 'outline'} onClick={() => setRadiusValue(option)}>
-                          {option}m
-                        </Button>
-                      ))}
+                  {shape === 'CIRCLE' && (
+                    <div className="space-y-3">
+                      <div>
+                        <p className="mb-2 text-sm font-medium">Radius</p>
+                        <div className="flex flex-wrap gap-2">
+                          {[5,10,15,20,25,30,35,40,45,50].map((option) => (
+                            <Button key={option} type="button" size="sm" variant={radius === option ? 'default' : 'outline'} onClick={() => setRadiusValue(option)}>
+                              {option}m
+                            </Button>
+                          ))}
+                        </div>
+                      </div>
+                      <label className="block max-w-xs space-y-1 text-sm font-medium">
+                        Custom radius
+                        <Input
+                          type="number"
+                          min={5}
+                          max={50}
+                          value={customRadius}
+                          onChange={(event) => {
+                            setCustomRadius(event.target.value);
+                            const value = Number(event.target.value);
+                            if (value >= 5 && value <= 50) setRadiusValue(value);
+                          }}
+                        />
+                      </label>
                     </div>
-                  </div>
-                  <label className="block max-w-xs space-y-1 text-sm font-medium">
-                    Custom radius
-                    <Input
-                      type="number"
-                      min={5}
-                      max={50}
-                      value={customRadius}
-                      onChange={(event) => {
-                        setCustomRadius(event.target.value);
-                        const value = Number(event.target.value);
-                        if (value >= 5 && value <= 50) setRadiusValue(value);
-                      }}
-                    />
-                  </label>
-                  </div>}
+                  )}
                   <GeofenceMap value={{ ...location, shape, radius }} onChange={(next) => setLocation({ ...next, shape, radius })} />
                   <p className="text-sm text-muted-foreground">
                     {shape === 'POLYGON'
